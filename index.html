@@ -138,6 +138,7 @@ o=vec4(c,dot(c,vec3(.299,.587,.114)));}`;
 const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
 uniform float uT,uFresh,uSplit,uBlur,uMode,uMAmt,uDecay;uniform vec3 uPal;
 uniform float uCon,uSat,uPiv,uLift,uSharp;uniform vec3 uBal;
+uniform float uPoleH[3],uHarm,uWarm;
 uniform float uUT[4],uUA[4],uUB[4],uCT[3],uCA[3],uCB[3];
 const float TAU=6.2831853;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -192,6 +193,26 @@ void main(){
     else if(t==6){float l=L(x);x=mix(x,x*smoothstep(b-.05,b+.05,l)*1.4,a*.25);}
     else if(t==7){x=mix(vec3(L(x)),x,1.+(a-.5)*.2);}
     else if(t==8){x=mix(x,x.gbr,a*.15);}
+  }
+  // правила живопису: колір розкладаємо на сірий + «стрілку кольору» (напрям = відтінок, довжина = кольоровість)
+  if(uHarm>0.){
+    const vec3 E1=vec3(.8164966,-.4082483,-.4082483),E2=vec3(0.,.7071068,-.7071068);
+    float gy=(x.r+x.g+x.b)/3.,lx=L(x);
+    vec2 ch=vec2(dot(x,E1),dot(x,E2));
+    // Б: світле тягнеться до теплого (помаранчевого), тіні до холодного (блакитного); або навпаки
+    ch+=vec2(.866,.5)*(lx-.5)*uWarm*.012;
+    // А: відтінок потроху повертає до найближчого кольору палітри
+    float c=length(ch);
+    if(c>.004){
+      float h=atan(ch.y,ch.x)/TAU,d=1.;
+      for(int i=0;i<3;i++){float di=fract(uPoleH[i]-h+.5)-.5;if(abs(di)<abs(d))d=di;}
+      float an=(h+d*uHarm*.12)*TAU;
+      ch=c*vec2(cos(an),sin(an));
+    }
+    // В: найсоковитіше в середніх тонах, світла й глибокі тіні приглушені
+    float sw=.35+.65*(1.-pow(abs(2.*lx-1.),2.));
+    ch*=mix(1.,sw,uHarm*.05);
+    x=vec3(gy)+ch.x*E1+ch.y*E2;
   }
   // ясність: розтягує контраст навколо середньої яскравості і повертає насиченість
   x=(x-uPiv)*(1.+uCon)+uPiv+uLift+uBal;
@@ -431,13 +452,20 @@ const pU=()=>pick(UV_W),pC=()=>pick(C_W);
 const PT_S=['кружечки','квадрати','хрестики','риски'],PT_F=['розмір','течія','рельєф'],PT_B=['світліше','накладання','темніше'];
 const randPt=on=>({on:on?1:0,d:R(),shape:ri(4),fx:ri(3),amt:.3+R()*.7,bl:ri(3),wh:R()<.3?1:0,st:R()});
 const ptCols=p=>40+Math.round(p.d*5)*20;
+// ген «колір»: правила живопису, які петля щокроку тихо підтягує
+// sch: схема палітри; cam: основний колір береться з камери (h тоді — невеликий зсув від нього), інакше h — сам колір;
+// k: сила тяги (0 = кольори вільні); wc: +1 тепле світло й холодні тіні, -1 навпаки; wk: сила тепла/холоду
+const SCH_N=['протилежні','сусідні','трійка','один колір'];
+const SCH=[[0,.5],[-1/12,0,1/12],[0,1/3,2/3],[0]];
+const fr1=x=>x-Math.floor(x);
+const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
 function randG(){
   const nu=1+ri(3),nc=ri(3);
   return {
     u:[0,1,2,3].map(i=>({t:i<nu?pU():0,a:R(),b:R()})),
     c:[0,1,2].map(i=>({t:i<nc?pC():0,a:R(),b:R()})),
     split:R()*R(),blur:R()*R()*R(),mode:ri(7),mAmt:.4+R()*.6,decay:R()*R(),pal:[R(),R(),R()],
-    pt:randPt(R()<.1)
+    pt:randPt(R()<.1),col:randCol()
   };
 }
 function jump(g,j){
@@ -455,6 +483,13 @@ function jump(g,j){
   if(R()<pt)q.bl=ri(3);
   if(R()<pt*.6)q.wh=R()<.3?1:0;
   q.d=w(q.d);q.amt=w(q.amt);q.st=w(q.st);n.decay=w(n.decay);n.pal=n.pal.map(w);
+  // палітра: малий стрибок лише трохи зсуває основний колір, від середнього може змінитись схема
+  const c=n.col;
+  c.h=c.cam?w(c.h):fr1(c.h+gauss()*s*.5);
+  if(j>=.3&&R()<pt*1.5)c.sch=ri(4);
+  if(j>=.3&&R()<pt*.5)c.cam=R()<.67?1:0;
+  if(R()<pt*.5)c.wc=-c.wc;
+  c.k=w(c.k);c.wk=w(c.wk);
   return n;
 }
 function lerpG(c,t,f){
@@ -463,6 +498,10 @@ function lerpG(c,t,f){
   c.c.forEach((o,i)=>{o.t=t.c[i].t;o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
   c.pal=c.pal.map((v,i)=>l(v,t.pal[i]));
+  const C=c.col,T=t.col;
+  C.sch=T.sch;C.cam=T.cam;C.wc=T.wc;C.k=l(C.k,T.k);C.wk=l(C.wk,T.wk);
+  // власний колір — по колу найкоротшим шляхом; зсув від кольору камери — звичайне число
+  C.h=T.cam?l(C.h,T.h):fr1(C.h+(fr1(T.h-C.h+.5)-.5)*f);
 }
 const AB='0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 function addr(g){
@@ -477,15 +516,16 @@ function chainHTML(g){
   if(g.split>.3)parts.push('розшарування');
   if(g.blur>.35)parts.push('розмиття');
   g.c.filter(o=>o.t).forEach(o=>parts.push(C_N[o.t]));
-  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
+  const c=g.col,pal=c.k<.04?' · кольори вільні':' · палітра: '+SCH_N[c.sch]+(c.cam?' з камери':'')+', '+(c.wc>0?'тепле':'холодне')+' світло';
+  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+pal+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
 let tgt={u:[{t:4,a:.6,b:.25},{t:1,a:.62,b:.7},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],
   c:[{t:1,a:.7,b:.5},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],
-  pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5}};
+  pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
 function showG(){$('addr').textContent=addr(tgt);$('chain').innerHTML=chainHTML(tgt);}
-window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),g.pt||{});tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
+window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),g.pt||{});g.col=Object.assign(randCol(),g.col||{});tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
 showG();
 
 /* ---------- керування ---------- */
@@ -520,7 +560,8 @@ cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden){$('sh
 
 /* ---------- впізнаваність ---------- */
 let guard=0,corr=1,lastProbe=0;
-let iCon=0,iSat=0,kCon=0,kSat=0,piv=.5,lift=0,bal=[0,0,0],iBal=[0,0,0],stat=null;
+let iCon=0,iSat=0,kCon=0,kSat=0,piv=.5,lift=0,bal=[0,0,0],iBal=[0,0,0],stat=null,camHue=.08;
+const harmK=()=>cur.col.k<.04?0:cur.col.k;
 window.__vym=()=>({stat,kCon,kSat,lift,bal,clar,hp,HP_OK}); // для перевірки з консолі
 function doProbe(F,A){
   gl.bindTexture(gl.TEXTURE_2D,F.t);gl.generateMipmap(gl.TEXTURE_2D);
@@ -546,7 +587,17 @@ function doProbe(F,A){
   for(let i=0;i<n;i++)for(let k=0;k<3;k++){mr[k]+=px[(n+i)*4+k]/255/n;mc[k]+=px[(2*n+i)*4+k]/255/n;}
   const avR=(mr[0]+mr[1]+mr[2])/3,avC=(mc[0]+mc[1]+mc[2])/3;
   const cast=[0,1,2].map(k=>(mr[k]-avR)-(mc[k]-avC));
-  stat={m,sd,chr,camSd,camCh,camM,cast};
+  // найпомітніший колір камери: гістограма відтінків, де кожен піксель важить своєю кольоровістю
+  {const B=24,hs=new Float32Array(B),vx2=new Float32Array(B),vy2=new Float32Array(B);let tw=0;
+   for(let i=0;i<n;i++){const o=(2*n+i)*4,r=px[o]/255,g2=px[o+1]/255,b2=px[o+2]/255;
+     const a1=(2*r-g2-b2)*.4082483,a2=(g2-b2)*.7071068,wgt=Math.hypot(a1,a2);if(wgt<.03)continue;
+     const bin=Math.floor(fr1(Math.atan2(a2,a1)/6.2831853)*B)%B;hs[bin]+=wgt;vx2[bin]+=a1;vy2[bin]+=a2;tw+=wgt;}
+   if(tw/n>.015){let best=0,bv=-1;
+     for(let i=0;i<B;i++){const v=hs[(i+B-1)%B]+2*hs[i]+hs[(i+1)%B];if(v>bv){bv=v;best=i;}}
+     let sx2=0,sy2=0;for(const d of [-1,0,1]){const k=(best+d+B)%B;sx2+=vx2[k];sy2+=vy2[k];}
+     const hNew=fr1(Math.atan2(sy2,sx2)/6.2831853);
+     camHue=fr1(camHue+(fr1(hNew-camHue+.5)-.5)*.05);}} // повільно (~4 с), щоб палітра не смикалась
+  stat={m,sd,chr,camSd,camCh,camM,cast,camHue};
   if(clar>0){
     const tSd=Math.min(.26,Math.max(.15,camSd*1.15)),tCh=Math.min(.32,Math.max(.14,camCh*1.25));
     const eC=tSd-sd,eS=tCh-chr,mC=.07*clar,mS=.1*clar;
@@ -555,7 +606,9 @@ function doProbe(F,A){
     const tM=Math.min(.55,Math.max(.32,camM*.6+.18));
     piv=m;lift=Math.max(-.012,Math.min(.012,(tM-m)*.05*clar));
     iBal=iBal.map((b,k)=>Math.max(-.008*clar,Math.min(.008*clar,b-cast[k]*.004)));
-    bal=cast.map((v,k)=>Math.max(-.012,Math.min(.012,iBal[k]-v*.03*clar)));
+    // відтінком керує палітра виміру; підтягування до кольору камери лишається лише для «вільних» кольорів
+    const free=1-Math.min(1,harmK()*3);
+    bal=cast.map((v,k)=>Math.max(-.012,Math.min(.012,iBal[k]-v*.03*clar))*free);
   }else{iCon=iSat=kCon=kSat=lift=0;piv=.5;bal=[0,0,0];iBal=[0,0,0];}
   if(vy>30){
     corr=vx>1?cov/Math.sqrt(vx*vy):0;
@@ -597,6 +650,9 @@ function loopStep(){
   gl.uniform1f(u.uMAmt,cur.mAmt);gl.uniform1f(u.uDecay,cur.decay);gl.uniform3fv(u.uPal,cur.pal);
   gl.uniform1f(u.uCon,kCon);gl.uniform1f(u.uSat,kSat);gl.uniform1f(u.uPiv,piv);gl.uniform1f(u.uLift,lift);gl.uniform3fv(u.uBal,bal);
   gl.uniform1f(u.uSharp,.14*clar*(1-cur.blur));
+  {const C=cur.col,H=C.cam?camHue+(C.h-.5)*.16:C.h,ps=SCH[C.sch],k=harmK();
+   gl.uniform1fv(u.uPoleH,new Float32Array([0,1,2].map(i=>fr1(H+ps[Math.min(i,ps.length-1)]))));
+   gl.uniform1f(u.uHarm,k);gl.uniform1f(u.uWarm,k?C.wc*C.wk:0);}
   gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,fU('a'));gl.uniform1fv(u.uUB,fU('b'));
   gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,fC('a'));gl.uniform1fv(u.uCB,fC('b'));
   gl.drawArrays(gl.TRIANGLES,0,3);
