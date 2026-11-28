@@ -29,6 +29,9 @@ html,body{margin:0;height:100%;background:#07080a;color:var(--ink);font:15px/1.4
 #addr{font:700 15px/1.2 Unbounded,sans-serif;letter-spacing:.02em;white-space:nowrap}
 .chain{margin-top:6px;font-size:13px;line-height:1.35;color:var(--ink);max-width:300px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .chain em{font-style:normal;color:var(--acc)}
+.pal{margin-top:5px;display:flex;align-items:flex-start;gap:5px;font-size:13px;line-height:1.3;color:var(--acc)}
+.pal i{width:13px;height:13px;margin-top:2px;flex:none;border-radius:50%;border:1px solid rgba(243,239,232,.4)}
+.pal span{margin-left:3px}
 .rec{margin-top:8px;max-width:220px;font-size:12px;color:var(--dim)}
 .meter{position:relative;height:4px;background:var(--line);border-radius:2px;margin-top:5px}
 .meter b{position:absolute;left:0;top:0;bottom:0;background:var(--ink);border-radius:2px}
@@ -76,6 +79,7 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
   <div class="addr">
     <div id="addr">····</div>
     <div class="chain" id="chain"></div>
+    <div class="pal" id="pal"></div>
     <div class="rec"><span id="rtx">Впізнаваність —</span><div class="meter"><b id="rb"></b><s id="rs"></s></div></div>
   </div>
   <button class="ib" id="bReset" aria-label="Очистити петлю"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg></button>
@@ -458,6 +462,7 @@ const ptCols=p=>40+Math.round(p.d*5)*20;
 const SCH_N=['протилежні','сусідні','трійка','один колір'];
 const SCH=[[0,.5],[-1/12,0,1/12],[0,1/3,2/3],[0]];
 const fr1=x=>x-Math.floor(x);
+let camHue=.08; // найпомітніший відтінок камери (оновлюється в замірі)
 const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
 function randG(){
   const nu=1+ri(3),nc=ri(3);
@@ -516,15 +521,29 @@ function chainHTML(g){
   if(g.split>.3)parts.push('розшарування');
   if(g.blur>.35)parts.push('розмиття');
   g.c.filter(o=>o.t).forEach(o=>parts.push(C_N[o.t]));
-  const c=g.col,pal=c.k<.04?' · кольори вільні':' · палітра: '+SCH_N[c.sch]+(c.cam?' з камери':'')+', '+(c.wc>0?'тепле':'холодне')+' світло';
-  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+pal+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
+  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
 let tgt={u:[{t:4,a:.6,b:.25},{t:1,a:.62,b:.7},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],
   c:[{t:1,a:.7,b:.5},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
-function showG(){$('addr').textContent=addr(tgt);$('chain').innerHTML=chainHTML(tgt);}
+function showG(){$('addr').textContent=addr(tgt);$('chain').innerHTML=chainHTML(tgt);showPal();}
+// палітра окремим рядком: кружечки кольорів, до яких тягнеться петля, і коротко схема
+function hueRGB(h){const a=h*6.2831853,c=.36,x=Math.cos(a)*c,y=Math.sin(a)*c,g=.55;
+  return [g+x*.8164966,g-x*.4082483+y*.7071068,g-x*.4082483-y*.7071068].map(v=>Math.round(Math.max(0,Math.min(1,v))*255));}
+let palKey='';
+function showPal(){
+  const c=tgt.col,el=$('pal');
+  if(c.k<.04){if(palKey!=='free'){palKey='free';el.textContent='кольори вільні';}return;}
+  const H=c.cam?camHue+(c.h-.5)*.16:c.h,ps=SCH[c.sch];
+  const cols=ps.map(o=>hueRGB(fr1(H+o)));
+  const txt=SCH_N[c.sch]+(c.cam?' · з камери':'')+' · '+(c.wc>0?'тепле':'холодне')+' світло';
+  const key=cols.join()+txt;if(key===palKey)return;palKey=key;
+  el.textContent='';
+  for(const [r,g,b] of cols){const i=document.createElement('i');i.style.background=`rgb(${r},${g},${b})`;el.appendChild(i);}
+  const s=document.createElement('span');s.textContent=txt;el.appendChild(s);
+}
 window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),g.pt||{});g.col=Object.assign(randCol(),g.col||{});tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
 showG();
 
@@ -560,7 +579,7 @@ cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden){$('sh
 
 /* ---------- впізнаваність ---------- */
 let guard=0,corr=1,lastProbe=0;
-let iCon=0,iSat=0,kCon=0,kSat=0,piv=.5,lift=0,bal=[0,0,0],iBal=[0,0,0],stat=null,camHue=.08;
+let iCon=0,iSat=0,kCon=0,kSat=0,piv=.5,lift=0,bal=[0,0,0],iBal=[0,0,0],stat=null;
 const harmK=()=>cur.col.k<.04?0:cur.col.k;
 window.__vym=()=>({stat,kCon,kSat,lift,bal,clar,hp,HP_OK}); // для перевірки з консолі
 function doProbe(F,A){
@@ -598,6 +617,7 @@ function doProbe(F,A){
      const hNew=fr1(Math.atan2(sy2,sx2)/6.2831853);
      camHue=fr1(camHue+(fr1(hNew-camHue+.5)-.5)*.05);}} // повільно (~4 с), щоб палітра не смикалась
   stat={m,sd,chr,camSd,camCh,camM,cast,camHue};
+  showPal();
   if(clar>0){
     const tSd=Math.min(.26,Math.max(.15,camSd*1.15)),tCh=Math.min(.32,Math.max(.14,camCh*1.25));
     const eC=tSd-sd,eS=tCh-chr,mC=.07*clar,mS=.1*clar;
