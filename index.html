@@ -53,6 +53,9 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
 .dice.spin{transform:rotate(180deg)}
 .sheet{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 72px);max-width:420px;margin:0 auto;background:rgba(12,13,16,.92);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:18px;padding:10px 16px 14px;z-index:4}
 .sheet[hidden],.ov[hidden]{display:none}
+.tg{justify-self:start;height:34px;padding:0 16px;border-radius:17px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--ink);font:700 14px Manrope,sans-serif;cursor:pointer}
+.tg[aria-pressed=true]{background:var(--ink);color:#07080a;border-color:var(--ink)}
+.tg[disabled]{opacity:.35}
 .note{color:var(--dim);font-size:13px;margin:8px 0 0}
 .ov{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:rgba(7,8,10,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:6}
 .card{max-width:380px;width:100%}
@@ -84,7 +87,8 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
   <div class="row"><label for="sT">Поріг</label><input id="sT" type="range" min="10" max="90" value="45"><output id="oT">45%</output></div>
   <div class="row"><label for="sF">Переліт</label><input id="sF" type="range" min="1" max="40" value="10"><output id="oF">1.0 с</output></div>
   <div class="row"><label for="sC">Ясність</label><input id="sC" type="range" min="0" max="100" value="60"><output id="oC">60</output></div>
-  <p class="note">Поріг: якщо впізнаваність падає нижче, програма сама стримує глибину. Переліт: скільки триває перехід між вимірами. Ясність: не дає петлі вицвісти в туман, тримає контраст і колір на рівні камери (0 = вимкнено). Тап по картинці ховає керування. Кнопка з круговою стрілкою очищує петлю.</p>
+  <div class="row"><label for="bHP">Точність</label><button class="tg" id="bHP" aria-pressed="true">16 біт</button><output id="oH"></output></div>
+  <p class="note">Поріг: якщо впізнаваність падає нижче, програма сама стримує глибину. Переліт: скільки триває перехід між вимірами. Ясність: не дає петлі вицвісти в туман, тримає контраст і колір на рівні камери (0 = вимкнено). Точність: 16 біт зберігають у петлі слабкі сліди й плавні переходи, 8 біт — як було раніше (для порівняння). Тап по картинці ховає керування. Кнопка з круговою стрілкою очищує петлю.</p>
 </div>
 
 <div class="bot">
@@ -249,8 +253,8 @@ void main(){
   if(uWh>.5)a*=smoothstep(.03,.12,vG); // лише на контурах
   if(a<.01)discard;
   int b=int(uBl+.5);float k=uMix;if(b!=1)a*=min(1.,k*5.); // плавна поява й зникнення
-  if(b==0)o=vec4((vC*(1.1+.5*k)+.05*k)*a,1.);       // світліше: світлі цятки, що розносяться петлею
-  else if(b==1)o=vec4(vC*1.1,a*k);                  // накладання
+  if(b==0)o=vec4(min((vC*(1.1+.5*k)+.05*k)*a,1.),1.); // світліше: світлі цятки, що розносяться петлею
+  else if(b==1)o=vec4(min(vC*1.1,1.),a*k);          // накладання (у 16 біт значення понад 1 не обрізаються самі)
   else o=vec4(mix(vec3(1.),vC*(.8-.5*k),a),1.);     // темніше: темні цятки й вирізи
 }`;
 const FS_PRB=HEAD+`uniform sampler2D uS,uA;uniform float lS,lA;
@@ -284,18 +288,19 @@ const vb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vb);
 gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
 
-function tex(w,h,mip,wrap){
+function tex(w,h,mip,wrap,f16){
   const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mip?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrap||gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,wrap||gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  if(f16)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,w,h,0,gl.RGBA,gl.HALF_FLOAT,null);
+  else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
   if(mip)gl.generateMipmap(gl.TEXTURE_2D);
   return t;
 }
-function target(w,h,mip,wrap){
-  const t=tex(w,h,mip,wrap),f=gl.createFramebuffer();
+function target(w,h,mip,wrap,f16){
+  const t=tex(w,h,mip,wrap,f16),f=gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER,f);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -305,6 +310,15 @@ function drop(T){if(T){gl.deleteTexture(T.t);gl.deleteFramebuffer(T.f);}}
 const camT=tex(1,1,false);
 const probe=target(32,96,false);
 const px=new Uint8Array(32*96*4);
+// точність петлі: 16 біт на колір замість 8. На 8 бітах слабке згасання, розмиття й малі зсуви
+// округлюються, і пікселі «застрягають». Якщо телефон не вміє малювати в 16 біт, лишаємо 8.
+const HP_OK=(()=>{
+  if(!gl.getExtension('EXT_color_buffer_float')&&!gl.getExtension('EXT_color_buffer_half_float'))return false;
+  const T=target(4,4,false,0,true);gl.bindFramebuffer(gl.FRAMEBUFFER,T.f);
+  const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);drop(T);return ok;
+})();
+let hp=HP_OK;
 
 /* ---------- розмір і джерело ---------- */
 let rw=0,rh=0,qual=1,anaA=null,anaB=null,fbA=null,fbB=null,resetN=4;
@@ -328,8 +342,21 @@ function resize(){
   [anaA,anaB,fbA,fbB].forEach(drop);
   const aw=Math.max(32,Math.round(w/5)),ah=Math.max(32,Math.round(h/5));
   anaA=target(aw,ah,true);anaB=target(aw,ah,true);
-  fbA=target(w,h,true,gl.MIRRORED_REPEAT);fbB=target(w,h,true,gl.MIRRORED_REPEAT);
+  fbA=target(w,h,true,gl.MIRRORED_REPEAT,hp);fbB=target(w,h,true,gl.MIRRORED_REPEAT,hp);
   resetN=4;updXf();
+}
+// перемикання точності без скидання: поточна картинка переноситься в нові текстури
+function setHP(v){
+  hp=v&&HP_OK;
+  if(fbA){
+    const oA=fbA,oB=fbB;
+    fbA=target(rw,rh,true,gl.MIRRORED_REPEAT,hp);fbB=target(rw,rh,true,gl.MIRRORED_REPEAT,hp);
+    gl.useProgram(P_BLIT.p);gl.bindVertexArray(vao);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,oA.t);gl.uniform1i(P_BLIT.u.uS,0);
+    for(const T of [fbA,fbB]){gl.bindFramebuffer(gl.FRAMEBUFFER,T.f);gl.viewport(0,0,rw,rh);gl.drawArrays(gl.TRIANGLES,0,3);}
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindTexture(gl.TEXTURE_2D,null);drop(oA);drop(oB);
+  }
+  const b=$('bHP');b.textContent=hp?'16 біт':'8 біт';b.setAttribute('aria-pressed',hp?'true':'false');
 }
 function setSrc(el,k,w,h){
   src=el;kind=k;srcW=w||1;srcH=h||1;needUp=true;resetN=4;updXf();
@@ -473,6 +500,8 @@ bindRange('sJ','oJ',v=>{J=v/1000;return v>=970?'∞':Math.round(v/10);});
 bindRange('sT','oT',v=>{thr=v/100;return v+'%';});
 bindRange('sF','oF',v=>{flight=v/10;return flight.toFixed(1)+' с';});
 bindRange('sC','oC',v=>{clar=v/100;return v;});
+{const b=$('bHP');if(!HP_OK){b.disabled=true;$('oH').textContent='немає';}
+ b.addEventListener('click',()=>setHP(!hp));setHP(hp);}
 function goTo(g){
   hist.push(clone(tgt));if(hist.length>80)hist.shift();
   tgt=g;$('bBack').disabled=false;showG();
@@ -492,7 +521,7 @@ cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden){$('sh
 /* ---------- впізнаваність ---------- */
 let guard=0,corr=1,lastProbe=0;
 let iCon=0,iSat=0,kCon=0,kSat=0,piv=.5,lift=0,bal=[0,0,0],iBal=[0,0,0],stat=null;
-window.__vym=()=>({stat,kCon,kSat,lift,bal,clar}); // для перевірки з консолі
+window.__vym=()=>({stat,kCon,kSat,lift,bal,clar,hp,HP_OK}); // для перевірки з консолі
 function doProbe(F,A){
   gl.bindTexture(gl.TEXTURE_2D,F.t);gl.generateMipmap(gl.TEXTURE_2D);
   gl.bindTexture(gl.TEXTURE_2D,A.t);gl.generateMipmap(gl.TEXTURE_2D);
