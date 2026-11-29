@@ -27,7 +27,7 @@ html,body{margin:0;height:100%;background:#07080a;color:var(--ink);font:15px/1.4
 .clean .top,.clean .bot,.clean .sheet{opacity:0;pointer-events:none}
 .addr{flex:1}
 #addr{font:700 15px/1.2 Unbounded,sans-serif;letter-spacing:.02em;white-space:nowrap}
-.chain{margin-top:6px;font-size:13px;line-height:1.35;color:var(--ink);max-width:300px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.chain{margin-top:6px;font-size:13px;line-height:1.35;color:var(--ink);max-width:300px}
 .chain em{font-style:normal;color:var(--acc)}
 .pal{margin-top:5px;display:flex;align-items:flex-start;gap:5px;font-size:13px;line-height:1.3;color:var(--acc)}
 .pal i{width:13px;height:13px;margin-top:2px;flex:none;border-radius:50%;border:1px solid rgba(243,239,232,.4)}
@@ -50,7 +50,15 @@ input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(
 input[type=range]::-moz-range-progress{height:4px;background:var(--ink)}
 input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radius:50%;background:var(--ink)}
 input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
-.acts{display:flex;justify-content:center;align-items:center;gap:30px;margin-top:8px}
+.acts{display:flex;justify-content:center;align-items:center;gap:clamp(12px,4.5vw,30px);margin-top:8px}
+.sp{width:44px;height:44px;flex:none}
+.mic .lv{display:none;align-items:flex-end;gap:3px;height:20px}
+.mic.on{border-color:var(--acc)}
+.mic.on svg{display:none}
+.mic.on .lv{display:flex}
+.mic .lv i{width:4px;height:3px;border-radius:2px;background:var(--acc)}
+.toast{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 76px);max-width:380px;margin:0 auto;padding:10px 14px;border-radius:12px;background:rgba(12,13,16,.92);border:1px solid var(--line);font-size:14px;z-index:7}
+.toast[hidden]{display:none}
 .dice{-webkit-touch-callout:none;width:72px;height:72px;border-radius:22px;background:var(--ink);color:#07080a;border:0;display:grid;place-items:center;cursor:pointer;transition:transform .5s cubic-bezier(.3,1.6,.5,1)}
 .dice svg{width:36px;height:36px}
 .dice.spin{transform:rotate(180deg)}
@@ -99,11 +107,14 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
   <div class="row"><label for="sD">Глибина</label><input id="sD" type="range" min="0" max="1000" value="720"><output id="oD">72</output></div>
   <div class="row"><label for="sJ">Стрибок</label><input id="sJ" type="range" min="0" max="1000" value="350"><output id="oJ">35</output></div>
   <div class="acts">
+    <button class="ib mic" id="bMic" aria-label="Слухати мікрофон" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="lv"><i></i><i></i><i></i></span></button>
     <button class="ib" id="bBack" aria-label="Назад до попереднього виміру" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button class="dice" id="bDice" aria-label="Кинути кубик"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><g fill="currentColor"><circle cx="8" cy="8" r="1.6"/><circle cx="16" cy="8" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="8" cy="16" r="1.6"/><circle cx="16" cy="16" r="1.6"/></g></svg></button>
     <button class="ib" id="bFlip" aria-label="Перемкнути камеру" style="visibility:hidden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 14.5-3.5L20 8M20 14a8 8 0 0 1-14.5 3.5L4 16"/><path d="M20 4v4h-4M4 20v-4h4"/></svg></button>
+    <span class="sp" aria-hidden="true"></span>
   </div>
 </div>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <div class="ov" id="ov">
   <div class="card">
@@ -412,13 +423,16 @@ async function startCam(){
   err('');
   try{
     if(stream)stream.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+    const wantA=micOn&&micFromCam; // якщо мікрофон іде разом з камерою, просимо їх одним потоком
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:wantA?MIC_OPT:false});
+    if(wantA){if(micOn)attachMic(stream);else stream.getAudioTracks().forEach(t=>t.stop());} // поки чекали, мікрофон могли вимкнути
     const v=$('vid');v.srcObject=stream;await v.play();
     mirror=facing==='user';
     setSrc(v,'cam',v.videoWidth,v.videoHeight);
     $('ov').hidden=true;
   }catch(e){
     err('Камера недоступна. У перегляді всередині чату браузер її блокує: відкрий сторінку з адреси https або вибери фото чи відео.');
+    if(micFromCam){micFromCam=false;micStop();}
   }
 }
 $('bCam').addEventListener('click',startCam);
@@ -464,7 +478,17 @@ const SCH=[[0,.5],[-1/12,0,1/12],[0,1/3,2/3],[0]];
 const fr1=x=>x-Math.floor(x);
 let camHue=.08; // найпомітніший відтінок камери (оновлюється в замірі)
 const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
+// ген «вуха»: кожен блок може слухати одну смугу звуку (s: 0 нічого, 1 бас, 2 середина, 3 верхи)
+const BAND_N=['','бас','середина','верхи'];
+const sPick=()=>R()<.65?1+ri(3):0;
+const ensureEar=g=>{const act=g.u.concat(g.c).filter(o=>o.t);if(act.length&&!act.some(o=>o.s))act[ri(act.length)].s=1+ri(3);};
+const isDeaf=g=>!g.u.concat(g.c).some(o=>o.t&&o.s);
+function giveEars(g,deaf){g.u.concat(g.c).forEach(o=>{o.s=deaf||!o.t?0:sPick();});if(!deaf)ensureEar(g);}
 function randG(){
+  const g=randG0();giveEars(g,R()<.2); // приблизно 1 вимір з 5 «глухий» і живе сам
+  return g;
+}
+function randG0(){
   const nu=1+ri(3),nc=ri(3);
   return {
     u:[0,1,2,3].map(i=>({t:i<nu?pU():0,a:R(),b:R()})),
@@ -495,12 +519,16 @@ function jump(g,j){
   if(j>=.3&&R()<pt*.5)c.cam=R()<.67?1:0;
   if(R()<pt*.5)c.wc=-c.wc;
   c.k=w(c.k);c.wk=w(c.wk);
+  // вуха: новий блок отримує нові; від середнього стрибка блоки інколи починають слухати інше
+  const deaf=isDeaf(g),old=g.u.concat(g.c);
+  n.u.concat(n.c).forEach((o,i)=>{if(o.t!==old[i].t||(j>=.3&&R()<pt))o.s=deaf||!o.t?0:sPick();});
+  if(j>=.3&&R()<pt*.3)giveEars(n,!deaf);else if(!deaf)ensureEar(n);
   return n;
 }
 function lerpG(c,t,f){
   const l=(a,b)=>a+(b-a)*f;
-  c.u.forEach((o,i)=>{o.t=t.u[i].t;o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
-  c.c.forEach((o,i)=>{o.t=t.c[i].t;o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
+  c.u.forEach((o,i)=>{o.t=t.u[i].t;o.s=t.u[i].s|0;o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
+  c.c.forEach((o,i)=>{o.t=t.c[i].t;o.s=t.c[i].s|0;o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
   c.pal=c.pal.map((v,i)=>l(v,t.pal[i]));
   const C=c.col,T=t.col;
@@ -517,15 +545,17 @@ function addr(g){
   return 'Вимір '+s;
 }
 function chainHTML(g){
-  const parts=g.u.filter(o=>o.t).map(o=>UV_N[o.t]);
+  const ear=o=>micOn&&o.s?' ('+BAND_N[o.s]+')':'';
+  const parts=g.u.filter(o=>o.t).map(o=>UV_N[o.t]+ear(o));
   if(g.split>.3)parts.push('розшарування');
   if(g.blur>.35)parts.push('розмиття');
-  g.c.filter(o=>o.t).forEach(o=>parts.push(C_N[o.t]));
-  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
+  g.c.filter(o=>o.t).forEach(o=>parts.push(C_N[o.t]+ear(o)));
+  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(micOn&&isDeaf(g)?' · глухий':'')+(g.pt.on?' · точки: '+PT_S[g.pt.shape]+', '+PT_F[g.pt.fx]+', '+PT_B[g.pt.bl]+(g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
-let tgt={u:[{t:4,a:.6,b:.25},{t:1,a:.62,b:.7},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],
-  c:[{t:1,a:.7,b:.5},{t:0,a:.5,b:.5},{t:0,a:.5,b:.5}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],
+let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
+let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
+  c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
 function showG(){$('addr').textContent=addr(tgt);$('chain').innerHTML=chainHTML(tgt);showPal();}
@@ -576,6 +606,87 @@ $('bDice').addEventListener('click',()=>{if(lpDone){lpDone=false;return;}goTo(ju
 $('bBack').addEventListener('click',()=>{if(hist.length){tgt=hist.pop();showG();}$('bBack').disabled=!hist.length;});
 $('bSet').addEventListener('click',()=>{$('sheet').hidden=!$('sheet').hidden;});
 cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden){$('sheet').hidden=true;return;}document.body.classList.toggle('clean');}});
+
+/* ---------- звук: мікрофон → три смуги (бас, середина, верхи) ---------- */
+const MIC_OPT={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+const BANDS=[[30,160],[250,2000],[3000,12000]]; // Гц
+let micFromCam=false,micStream=null,actx=null,an=null,micNode=null,fdb=null,micBusy=false;
+const micFresh=[true,true,true]; // кожна смуга налаштовується окремо, щойно в ній з'явиться звук
+const lv=[0,0,0],bFloor=[0,0,0],bPeak=[0,0,0];
+function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>{e.hidden=true;},4000);}
+function attachMic(s){
+  if(micNode){try{micNode.disconnect();}catch(e){}}
+  micNode=actx.createMediaStreamSource(s);micNode.connect(an);micFresh.fill(true);
+}
+async function micStart(){
+  if(micBusy)return;micBusy=true; // швидкі подвійні натискання не відкривають два мікрофони
+  try{
+    if(!actx){
+      actx=new (window.AudioContext||window.webkitAudioContext)();
+      an=actx.createAnalyser();an.fftSize=2048;an.smoothingTimeConstant=.3;fdb=new Float32Array(an.frequencyBinCount);
+      const z=actx.createGain();z.gain.value=0;an.connect(z);z.connect(actx.destination); // тихий вихід, щоб Safari точно рахував
+    }
+    actx.resume().catch(()=>{}); // ще в межах натискання, інакше iPhone не запустить звук
+    micStream=await navigator.mediaDevices.getUserMedia({audio:MIC_OPT,video:false});
+    micOn=true;micFromCam=false;attachMic(micStream);
+    // iPhone інколи гасить відео камери, коли окремо вмикаєш мікрофон: тоді перезапускаємо камеру разом зі звуком
+    if(kind==='cam')setTimeout(()=>{
+      const vt=stream&&stream.getVideoTracks()[0];
+      if(micOn&&!micFromCam&&kind==='cam'&&(!vt||vt.readyState!=='live'||vt.muted)){
+        if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null;}
+        micFromCam=true;startCam();
+      }},700);
+  }catch(e){
+    micOn=false;toast('Мікрофон недоступний. Дозволь доступ до мікрофона для цього сайту в налаштуваннях Safari.');
+  }
+  micBusy=false;micUI();
+}
+// Safari зупиняє звук, коли телефон блокується чи сторінка ховається: відновлюємо при поверненні або першому дотику
+const micWake=()=>{if(micOn&&actx&&actx.state!=='running')actx.resume().catch(()=>{});};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)micWake();});
+document.addEventListener('pointerdown',micWake,true);
+function micStop(){
+  micOn=false;
+  if(micNode){try{micNode.disconnect();}catch(e){}micNode=null;}
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null;}
+  if(micFromCam&&stream)stream.getAudioTracks().forEach(t=>t.stop());
+  micFromCam=false;lv.fill(0);micUI();
+}
+function micUI(){const b=$('bMic');b.classList.toggle('on',micOn);b.setAttribute('aria-pressed',micOn?'true':'false');
+  b.setAttribute('aria-label',micOn?'Перестати слухати':'Слухати мікрофон');showG();}
+$('bMic').addEventListener('click',()=>{if(micOn)micStop();else micStart();});
+const lvBars=[...$('bMic').querySelectorAll('.lv i')];
+// щокадру: сила кожної смуги 0..1 з автопідсиленням (тиха кімната і гучна музика дають помітну реакцію)
+function hearStep(dt){
+  if(!micOn||!an||!micNode)return;
+  an.getFloatFrequencyData(fdb);
+  const hz=actx.sampleRate/an.fftSize,E=[0,0,0];
+  for(let b=0;b<3;b++){
+    const i0=Math.max(1,Math.round(BANDS[b][0]/hz)),i1=Math.min(fdb.length-1,Math.round(BANDS[b][1]/hz));
+    let p=0;for(let i=i0;i<=i1;i++)p+=Math.pow(10,fdb[i]/10);
+    E[b]=10*Math.log10(p/(i1-i0+1)+1e-12);
+  }
+  for(let b=0;b<3;b++){
+    const e=E[b];
+    if(micFresh[b]){if(e<-110)continue; // у смузі ще тиша: чекаємо, щоб не налаштуватись на нуль
+      bFloor[b]=e-3;bPeak[b]=e+15;micFresh[b]=false;}
+    bFloor[b]+=(e-bFloor[b])*(1-Math.exp(-dt/(e<bFloor[b]?.15:8)));  // тиша: швидко вниз, повільно вгору
+    bPeak[b]=Math.max(e,bPeak[b]-2.5*dt);                            // найгучніше: миттєво вгору, повільно вниз
+    const range=Math.max(bPeak[b]-bFloor[b],18);
+    const raw=Math.max(0,Math.min(1,(e-bFloor[b]-4)/(range-4)));
+    lv[b]+=(raw-lv[b])*(1-Math.exp(-dt/(raw>lv[b]?.03:.35)));      // швидкий відгук, повільне згасання
+  }
+  for(let b=0;b<3;b++)lvBars[b].style.height=(3+lv[b]*17).toFixed(1)+'px';
+}
+// сила блоку зі звуком: у тиші блок, що слухає, слабшає, від звуку розгорається.
+// Деякі блоки мають «нуль» посередині (0.5): дрейф відтінку, контраст, насиченість, обертання наближення.
+// Їх підсилюємо від середини, щоб звук не розвертав їх у протилежний бік.
+const UV_MID=[0,1,0,0,0,0,0,0,0,0],C_MID=[0,1,0,0,0,1,0,1,0];
+const earG=o=>{const s=micOn?o.s|0:0;return s?lv[s-1]:-1;};
+const earMix=(x,mid,v)=>mid?Math.max(0,Math.min(1,.5+(x-.5)*(.55+1.2*v))):Math.min(1,x*(.55+.9*v)+.3*v);
+const earU=o=>{const v=earG(o);return v<0?o.a:earMix(o.a,UV_MID[o.t],v);};
+const earC=o=>{const v=earG(o);return v<0?o.a:earMix(o.a,C_MID[o.t],v);};
+const earUB=o=>{const v=earG(o);return v<0||o.t!==1?o.b:earMix(o.b,1,v);}; // наближення: звук ще й качає масштаб
 
 /* ---------- впізнаваність ---------- */
 let guard=0,corr=1,lastProbe=0;
@@ -673,8 +784,8 @@ function loopStep(){
   {const C=cur.col,H=C.cam?camHue+(C.h-.5)*.16:C.h,ps=SCH[C.sch],k=harmK();
    gl.uniform1fv(u.uPoleH,new Float32Array([0,1,2].map(i=>fr1(H+ps[Math.min(i,ps.length-1)]))));
    gl.uniform1f(u.uHarm,k);gl.uniform1f(u.uWarm,k?C.wc*C.wk:0);}
-  gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,fU('a'));gl.uniform1fv(u.uUB,fU('b'));
-  gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,fC('a'));gl.uniform1fv(u.uCB,fC('b'));
+  gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,new Float32Array(cur.u.map(earU)));gl.uniform1fv(u.uUB,new Float32Array(cur.u.map(earUB)));
+  gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,new Float32Array(cur.c.map(earC)));gl.uniform1fv(u.uCB,fC('b'));
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(ptMix>.01)stampPoints(Math.max(fresh,guard));
   for(let i=3;i>=0;i--){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,null);}
@@ -711,6 +822,7 @@ function frame(now){
     try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);needUp=false;}catch(e){}
   }
   lerpG(cur,tgt,1-Math.exp(-dt*4/flight));
+  hearStep(dt);
   // точки: сила плавно, а форма/режим/густота міняються, лише коли точки згасли
   {const P=cur.pt,T=tgt.pt,f=1-Math.exp(-dt*3/flight);
    P.amt+=(T.amt-P.amt)*f;P.st+=(T.st-P.st)*f;
