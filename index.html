@@ -191,8 +191,12 @@ void main(){
     else if(t==3){vec2 g=vec2(PL(q+vec2(e.x,0.))-PL(q-vec2(e.x,0.)),PL(q+vec2(0.,e.y))-PL(q-vec2(0.,e.y)));p+=rot(b*TAU)*g*a*.08;}
     else if(t==4){vec2 g=vec2(AL(q+vec2(ea.x,0.))-AL(q-vec2(ea.x,0.)),AL(q+vec2(0.,ea.y))-AL(q-vec2(0.,ea.y)));p+=rot(b*TAU)*g*a*.12;}
     else if(t==5){float r=length(p);p=rot(a*.18*exp(-r*mix(1.,6.,b)))*p;}
-    else if(t==6){float n=2.+floor(b*6.);float seg=TAU/n;float fa=abs(mod(atan(p.y,p.x+1e-6),seg)-seg*.5);
-      p=mix(p,length(p)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a));} // дзеркало проступає плавно, а не вмикається стрибком
+    else if(t==6){float n=2.+floor(b*6.);float seg=TAU/n;
+      // центр дзеркала не посередині, а повільно блукає: тоді вихор і наближення (вони крутяться навколо середини)
+      // ламають симетрію, і виходить «розплавлене дзеркало», а не рівний калейдоскоп
+      vec2 mc=vec2(sin(uT*.043+.7),cos(uT*.031+1.9))*vec2(.22,.15); // однаково для будь-якого слота, щоб центр не стрибав при перестановці
+      vec2 d=p-mc;float fa=abs(mod(atan(d.y,d.x+1e-6),seg)-seg*.5);
+      p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a));} // дзеркало проступає плавно, а не вмикається стрибком
     else if(t==7){float bs=mix(6.,40.,b);vec2 bid=floor(q*vec2(bs*asp*.5,bs));float tt=floor(uT*mix(2.,12.,b));
       if(hash(bid+tt)>1.-a*.4)p.x+=(hash(bid*1.7+tt+3.1)-.5)*.15*a;}
     else if(t==8){p.x+=sin(p.y*mix(4.,40.,b)+uT*2.)*a*.015;p.y+=cos(p.x*mix(3.,30.,b)-uT*1.7)*a*.01;}
@@ -488,12 +492,31 @@ let camHue=.08; // найпомітніший відтінок камери (о�
 const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
 // ген «вуха»: кожен блок може слухати одну смугу звуку (s: 0 нічого, 1 бас, 2 середина, 3 верхи)
 const BAND_N=['','бас','середина','верхи'];
-const sPick=()=>R()<.65?1+ri(3):0;
-const ensureEar=g=>{const act=g.u.concat(g.c).filter(o=>o.t);if(act.length&&!act.some(o=>o.s))act[ri(act.length)].s=1+ri(3);};
 const isDeaf=g=>!g.u.concat(g.c).some(o=>o.t&&o.s);
-function giveEars(g,deaf){g.u.concat(g.c).forEach(o=>{o.s=deaf||!o.t?0:sPick();});if(!deaf)ensureEar(g);}
+const wpick=w=>{let s=0;for(const v of w)s+=v;let r=R()*s;for(let i=0;i<w.length;i++){r-=w[i];if(r<=0&&w[i]>0)return i;}return w.length-1;};
+// схильність: бас частіше качає рух і наближення, середина — структуру, верхи — колір і дрібне (не правило)
+const AFF_U=[[0,0,0,0],[0,3,1,1],[0,1,1,3],[0,1,1,3],[0,3,1,1],[0,3,1,1],[0,1,3,1],[0,1,3,1],[0,3,1,1],[0,1,3,1]];
+const AFF_C=[[0,0,0,0],[0,1,1,3],[0,1,3,1],[0,1,2,2],[0,1,1,3],[0,2,1,1],[0,1,3,1],[0,1,1,3],[0,1,1,3]];
+const aff=(o,isU,b)=>(isU?AFF_U:AFF_C)[o.t][b];
+const bandFor=(o,isU)=>1+wpick([1,2,3].map(b=>aff(o,isU,b)));
+// спершу кожна з трьох частот отримує своє слово речення, лише потім частоти дублюються
+function fillBands(g){
+  const all=g.u.filter(o=>o.t).map(o=>[o,1]).concat(g.c.filter(o=>o.t).map(o=>[o,0]));
+  const cnt=b=>all.filter(([o])=>o.s===b).length;
+  const order=[1,2,3].sort(()=>R()-.5);
+  for(const b of order){if(cnt(b))continue;
+    const free=all.filter(([o])=>!o.s||cnt(o.s)>1); // беремо мовчазне слово або те, чия частота вже повторюється
+    if(!free.length)break;
+    const [o]=free[wpick(free.map(([o,u])=>aff(o,u,b)))];o.s=b;}
+}
+function giveEars(g,deaf){
+  g.u.concat(g.c).forEach(o=>{o.s=0;});
+  if(deaf)return;
+  fillBands(g);
+  g.u.concat(g.c).forEach((o,i)=>{if(o.t&&!o.s&&R()<.5)o.s=bandFor(o,i<g.u.length);}); // решта: половина дублює, половина мовчить
+}
 function randG(){
-  const g=randG0();giveEars(g,R()<.2); // приблизно 1 вимір з 5 «глухий» і живе сам
+  const g=randG0();giveEars(g,R()<.05); // зрідка (1 з 20) вимір «глухий» і живе сам
   return g;
 }
 /* м'яка граматика петлі: не правила, а схильності.
@@ -501,40 +524,57 @@ function randG(){
    Тому ланцюжок будуємо «в порядку картинки» (img), а в геном кладемо задом наперед. */
 const ROLE_U=[0,2,1,1,1,1,3,3,1,3]; // 1 деформатор, 2 носій (наближення), 3 будівельник форми
 const STRONG_U=[0,0,0,0,0,1,0,1,1,0]; // вихор, збій блоків, хвиля — сильні рухи
+const CENTRAL_U=[0,1,0,0,0,1,0,0,0,0]; // наближення й вихор крутяться навколо середини екрана
 const isB=t=>ROLE_U[t]===3;
 // наступний блок залежить від попереднього: після будівельника частіше деформатор, два сильні рухи рідко, повтор рідко
 function pickNext(prev,others){
   const strong=(others||[]).some(t=>STRONG_U[t])||STRONG_U[prev]; // сильний рух уже є десь у ланцюжку
   return pick(UV_W.map((v,t)=>{if(!t)return 0;let k=v;
     if(prev){if(isB(prev)){if(ROLE_U[t]===1)k*=4;else if(isB(t))k*=.25;}
+      if(prev===6&&CENTRAL_U[t])k*=.3; // після дзеркала рідше вихор і наближення: вони крутяться навколо середини й лишають калейдоскоп
       if(prev===t)k*=.15;}
     if(strong&&STRONG_U[t])k*=.3;
     return k;}));
 }
-const pickDef=others=>{const s=(others||[]).some(t=>STRONG_U[t]);return pick(UV_W.map((v,t)=>ROLE_U[t]===1?v*(s&&STRONG_U[t]?.3:1):0));};
+const pickDef=(others,prev)=>{const s=(others||[]).some(t=>STRONG_U[t]);
+  return pick(UV_W.map((v,t)=>ROLE_U[t]!==1?0:v*(s&&STRONG_U[t]?.3:1)*(prev===6&&CENTRAL_U[t]?.3:1)*(prev===t?.15:1)));};
+const pickB=others=>pick(UV_W.map((v,t)=>!isB(t)?0:v*((others||[]).includes(t)?.15:1)));
 const blkA=t=>isB(t)?.3+.5*R():R(); // будівельник частіше помірний, ніж на повну
 const imgOf=g=>g.u.filter(o=>o.t).reverse(); // активні блоки в порядку обробки картинки
 function setImg(g,img){g.u=img.slice().reverse();while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});}
 // прибирання після кубика чи стрибка: щонайменше 2 блоки зсуву; будівельник у кінці лише якщо вимір це дозволяє (raw)
-function tidy(g,deaf){
-  const img=imgOf(g),nb=t=>({t,a:blkA(t),b:R(),s:deaf?0:sPick()});
+// прибирання після кубика чи стрибка: щонайменше 2 блоки зсуву й 1 блок кольору;
+// будівельник у кінці лише якщо вимір це дозволяє (raw). Нові блоки без вух: їх роздає fillBands
+function tidy(g){
+  const img=imgOf(g),nb=t=>({t,a:blkA(t),b:R(),s:0});
   while(img.length<2)img.push(nb(pickNext(img.length?img[img.length-1].t:0,img.map(o=>o.t))));
   const L=img.length-1;
   if(!g.raw&&isB(img[L].t)){
     let j=-1;for(let k=L-1;k>=0;k--)if(ROLE_U[img[k].t]===1){j=k;break;}
     if(j>=0)img.push(img.splice(j,1)[0]);       // переставляємо деформатор після будівельника
-    else if(img.length<4)img.push(nb(pickDef(img.map(o=>o.t)))); // або додаємо новий
-    else img[L]=nb(pickDef(img.slice(0,L).map(o=>o.t)));
+    else if(img.length<4)img.push(nb(pickDef(img.map(o=>o.t),img[L].t))); // або додаємо новий
+    else img[L]=nb(pickDef(img.slice(0,L).map(o=>o.t),img[L-1].t));
   }
   setImg(g,img);
+  if(!g.c.some(o=>o.t)){const o=g.c[0];o.t=pC();o.a=R();o.b=R();o.s=0;} // колір у реченні обов'язковий
 }
+/* «Речення» виміру (приблизне, не рецепт):
+   ЩО (структура: будівельник, або поріг/сходинки в кольорі, або просто камера) → ЯК РУХАЄТЬСЯ (деформатор, інколи два)
+   → КУДИ ПЛИВЕ (наближення, інколи) → ЯКИМ КОЛЬОРОМ (1–3 блоки кольору, палітра) → ЯК ЗУСТРІЧАЄ КАМЕРУ (режим змішування).
+   Слова інколи пропускаються, повторюються або міняються місцями, як у вірші. */
 function randG0(){
-  const r=R(),n=r<.45?2:r<.85?3:4,nc=ri(3); // жодного виміру з одним ефектом
-  const img=[];let prev=0;
-  for(let k=0;k<n;k++){const t=pickNext(prev,img.map(o=>o.t));img.push({t,a:blkA(t),b:R(),s:0});prev=t;}
-  // наближення частіше везе вже зібраний візерунок, тобто стоїть у кінці
-  const ci=img.findIndex(o=>o.t===1);if(ci>=0&&ci<n-1&&R()<.6)img.push(img.splice(ci,1)[0]);
-  const c=[0,1,2].map(i=>({t:i<nc?pC():0,a:R(),b:R(),s:0}));
+  const img=[],ts=()=>img.map(o=>o.t),last=()=>img.length?img[img.length-1].t:0,add=t=>img.push({t,a:blkA(t),b:R(),s:0});
+  const rs=R(),cStruct=rs>=.62&&rs<.8; // 62% будівельник зсуву, 18% структура з кольору, 20% просто камера
+  if(rs<.62){add(pickB());if(R()<.1)add(pickB(ts()));}
+  add(pickDef(ts(),last()));if(R()<.3)add(pickDef(ts(),last()));
+  if(img.length<4&&R()<(ts().includes(6)?.25:.45))add(1); // наближення везе вже зібраний візерунок
+  if(img.length<2)add(R()<.5?1:pickDef(ts(),last()));
+  if(img.length>1&&R()<.15){const i=ri(img.length-1);const t=img[i];img[i]=img[i+1];img[i+1]=t;} // зрідка інверсія
+  const c=[];
+  if(cStruct)c.push({t:R()<.5?6:2,a:R(),b:R(),s:0});
+  const nc=1+(R()<.45?1:0)+(R()<.12?1:0);
+  for(let k=0;k<nc&&c.length<3;k++)c.push({t:pick(C_W.map((v,t)=>c.some(o=>o.t===t)?v*.15:v)),a:R(),b:R(),s:0}); // повтор того самого кольору рідко
+  while(c.length<3)c.push({t:0,a:R(),b:R(),s:0});
   // контраст частіше перед порогом: він вирішує, що саме перетне поріг
   const i5=c.findIndex(o=>o.t===5),i6=c.findIndex(o=>o.t===6);
   if(i5>i6&&i6>=0&&R()<.8){const t=c[i5];c[i5]=c[i6];c[i6]=t;}
@@ -544,7 +584,7 @@ function randG0(){
     raw:R()<1/8?1:0, // зрідка вимір дозволяє сирий будівельник у кінці
     mf:R()            // як сильно сильний рух сам домішує камеру
   };
-  setImg(g,img);tidy(g,true);
+  setImg(g,img);tidy(g);
   return g;
 }
 function jump(g,j){
@@ -577,9 +617,15 @@ function jump(g,j){
   c.k=w(c.k);c.wk=w(c.wk);
   // вуха: новий блок отримує нові; від середнього стрибка блоки інколи починають слухати інше
   const deaf=isDeaf(g),old=g.u.concat(g.c);
-  n.u.concat(n.c).forEach((o,i)=>{if(o.t!==old[i].t||(j>=.3&&R()<pt))o.s=deaf||!o.t?0:sPick();});
-  tidy(n,deaf);
-  if(j>=.3&&R()<pt*.3)giveEars(n,!deaf);else if(!deaf)ensureEar(n);
+  // спершу прибираємо вуха змінених блоків, потім три частоти, і лише тоді дублі
+  const fresh=new Set(),act0=new Set();
+  n.u.concat(n.c).forEach((o,i)=>{if(!o.t){o.s=0;return;}act0.add(o);if(o.t!==old[i].t||(j>=.3&&R()<pt)){o.s=0;fresh.add(o);}});
+  tidy(n);
+  n.u.concat(n.c).forEach(o=>{if(o.t&&!act0.has(o))fresh.add(o);}); // блоки, які додав tidy
+  // глухий вимір від середнього стрибка охоче починає чути; той, що чує, глухне зрідка (рівновага ~1 з 20)
+  const nd=j>=.3&&R()<pt*(deaf?.4:.02)?!deaf:deaf;
+  if(nd!==deaf)giveEars(n,nd);
+  else if(!nd){fillBands(n);n.u.concat(n.c).forEach((o,i)=>{if(fresh.has(o)&&!o.s&&R()<.5)o.s=bandFor(o,i<n.u.length);});}
   return n;
 }
 function lerpG(c,t,f){
@@ -618,7 +664,7 @@ function chainHTML(g){
 }
 
 let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
-let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
+let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
@@ -639,7 +685,8 @@ function showPal(){
   const s=document.createElement('span');s.textContent=txt;el.appendChild(s);
 }
 window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),g.pt||{});g.col=Object.assign(randCol(),g.col||{});if(g.mf==null)g.mf=.5;if(g.raw==null)g.raw=0;
-  while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});while(g.c.length<3)g.c.push({t:0,a:.5,b:.5,s:0});tidy(g,isDeaf(g));tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
+  g.u=g.u.slice(0,4);g.c=g.c.slice(0,3);while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});while(g.c.length<3)g.c.push({t:0,a:.5,b:.5,s:0});
+  const df=isDeaf(g);g.u.concat(g.c).forEach(o=>{if(!o.t)o.s=0;});tidy(g);if(!df)fillBands(g);tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
 showG();
 
 /* ---------- керування ---------- */
