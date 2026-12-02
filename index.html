@@ -201,9 +201,15 @@ void main(){
     vec2 q=p/S+.5;
     // наближення: тягне до місця, яке вибрало відео; світле (контури, рух) пливе швидше, темне майже стоїть
     if(t==1){vec2 c=uCtr[sr]*.7;float f=.15+1.7*FLD(q,sr);p=c+rot((a-.5)*.12*f)*(p-c)*(1.-(b-.5)*.06*f);}
-    else if(t==2){float s=mix(1.5,9.,b);p+=(vec2(noise(p*s+uT*.15),noise(p*s+17.3-uT*.12))-.5)*a*.05;}
-    else if(t==3){vec2 g=vec2(PL(q+vec2(e.x,0.))-PL(q-vec2(e.x,0.)),PL(q+vec2(0.,e.y))-PL(q-vec2(0.,e.y)));p+=rot(b*TAU)*g*a*.08;}
-    else if(t==4){vec2 g=vec2(AL(q+vec2(ea.x,0.))-AL(q-vec2(ea.x,0.)),AL(q+vec2(0.,ea.y))-AL(q-vec2(0.,ea.y)));p+=rot(b*TAU)*g*a*.12;}
+    // шум: його «тканину» гне поле відео, і живе він здебільшого там, де поле
+    else if(t==2){float s=mix(1.5,9.,b),F=FLD(q,sr);
+      p+=(vec2(noise(p*s+F*2.5+uT*.15),noise(p*s+17.3+F*2.5-uT*.12))-.5)*a*.05*(.35+1.3*F);}
+    // самозсув: петля штовхає сама себе, а кут і сила залежать від поля відео
+    else if(t==3){float F=FLD(q,sr);vec2 g=vec2(PL(q+vec2(e.x,0.))-PL(q-vec2(e.x,0.)),PL(q+vec2(0.,e.y))-PL(q-vec2(0.,e.y)));
+      p+=rot((b+.3*F)*TAU)*g*a*.08*(.3+1.4*F);}
+    // течія: тече вздовж перепадів обраного поля (світла, контурів, руху); кут повертається з полем, тож не чисте коло
+    else if(t==4){vec2 eb=ea*1.5;vec2 g=vec2(FLD(q+vec2(eb.x,0.),sr)-FLD(q-vec2(eb.x,0.),sr),FLD(q+vec2(0.,eb.y),sr)-FLD(q-vec2(0.,eb.y),sr));
+      vec2 dp=rot((b+.35*FLD(q,sr))*TAU)*g*a*(sr==0?.12:.06);p+=dp*min(1.,.006/(length(dp)+1e-6));} // контури й рух мають різкіші перепади, тож слабше й з межею
     // вихор: крутить навколо найсвітлішого місця / контурів / руху і сильніше там, де поле відео
     else if(t==5){vec2 c=uCtr[sr];vec2 d=p-c;float r=length(d);p=c+rot(a*.18*exp(-r*mix(1.,6.,b))*(.4+1.2*FLD(q,sr)))*d;}
     else if(t==6){float n=2.+floor(b*6.);float seg=TAU/n;
@@ -214,13 +220,18 @@ void main(){
       vec2 d=p-mc;float fa=abs(mod(atan(d.y,d.x+1e-6),seg)-seg*.5);
       float mk=mix(1.,smoothstep(.15,.5,FLD(q,sr)),.85);
       p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a)*mk);} // дзеркало проступає плавно, а не вмикається стрибком
-    else if(t==7){float bs=mix(6.,40.,b);vec2 bid=floor(q*vec2(bs*asp*.5,bs));float tt=floor(uT*mix(2.,12.,b));
-      if(hash(bid+tt)>1.-a*.4)p.x+=(hash(bid*1.7+tt+3.1)-.5)*.15*a;}
+    // збій: рве частіше там, де поле (світло, контури, рух у кадрі)
+    else if(t==7){float bs=mix(6.,40.,b);vec2 bn=vec2(bs*asp*.5,bs),bid=floor(q*bn);float tt=floor(uT*mix(2.,12.,b));
+      float fb=FLD((bid+.5)/bn,sr);
+      float th=1.-a*.4*(.2+1.6*fb);p.x+=(hash(bid*1.7+tt+3.1)-.5)*.15*a*smoothstep(th,th+.04,hash(bid+tt));} // м'який поріг, щоб блок не блимав
     // хвиля: брижі йдуть від обрисів, як від предмета у воді; фаза — поле відео, напрям — поперек контурів
     else if(t==8){vec2 ga=vec2(AL(q+vec2(ea.x*2.,0.))-AL(q-vec2(ea.x*2.,0.)),AL(q+vec2(0.,ea.y*2.))-AL(q-vec2(0.,ea.y*2.)));
-      float sh=smoothstep(.005,.04,length(ga));vec2 dr=mix(vec2(.8,.6),ga/(length(ga)+1e-4),sh);
-      p+=dr*sin(FLD(q,sr)*mix(8.,40.,b)-uT*2.)*a*.012*sh;} // на рівному місці брижів немає, щоб не хитало весь кадр
-    else if(t==9){float n=mix(24.,160.,b);p=mix(p,(floor(p*n)+.5)/n,a);}
+      float sh=smoothstep(.002,.02,length(ga));vec2 dr=mix(vec2(.8,.6),ga/(length(ga)+1e-4),sh);
+      p+=dr*sin(FLD(q,sr)*mix(8.,40.,b)-uT*2.)*a*.016*sh;} // на рівному місці брижів немає, щоб не хитало весь кадр
+    // пікселі: великі клітинки там, де поля мало, дрібні — у деталях (три розміри, як у дереві квадратів)
+    else if(t==9){float n0=mix(16.,90.,b);vec2 cc=(floor(p*n0)+.5)/n0;
+      float lv=clamp(FLD(cc/S+.5,sr)*3.-.5,0.,1.999),l0=floor(lv),fr=smoothstep(.35,.65,fract(lv));
+      float na=n0*exp2(l0),nb=na*2.;p=mix(p,mix((floor(p*na)+.5)/na,(floor(p*nb)+.5)/nb,fr),a);} // між розмірами плавний перехід, щоб не смикалось
   }
   vec2 su=p/S+.5;
   vec2 dir=rot(uT*.3)*vec2(uSplit*.02,0.);
@@ -498,7 +509,7 @@ $('bSrc').addEventListener('click',()=>{err('');$('ov').hidden=false;});
 $('bReset').addEventListener('click',()=>{resetN=3;});
 
 /* ---------- геном виміру: ланцюжок блоків ---------- */
-const UV_N=['','наближення','шум','самозсув','течія від тебе','вихор','дзеркало','збій блоків','хвиля','пікселі'];
+const UV_N=['','наближення','шум','самозсув','течія','вихор','дзеркало','збій блоків','хвиля','пікселі'];
 const C_N=['','дрейф відтінку','сходинки кольору','кольорова карта','інверсія','контраст','поріг','насиченість','обмін каналів'];
 const M_N=['накладання','світліше','темніше','різниця','додавання','по контурах','по руху'];
 const R=Math.random,ri=n=>Math.floor(R()*n);
@@ -574,7 +585,7 @@ const pickDef=(others,prev)=>{const s=(others||[]).some(t=>STRONG_U[t]);
 const pickB=others=>pick(UV_W.map((v,t)=>!isB(t)?0:v*((others||[]).includes(t)?.15:1)));
 const blkA=t=>isB(t)?.3+.5*R():R(); // будівельник частіше помірний, ніж на повну
 // ген «звідки форма» (f): рух блоку бере форму з відео — 0 світло, 1 контури, 2 рух у кадрі
-const SRC_U=[0,1,0,0,0,1,1,0,1,0]; // поки лише наближення, вихор, дзеркало, хвиля
+const SRC_U=[0,1,1,1,1,1,1,1,1,1]; // усі блоки зсуву беруть форму з відео
 const SRC_N=['від світла','по контурах','від руху'];
 const srcPick=()=>wpick([.45,.3,.25]);
 const imgOf=g=>g.u.filter(o=>o.t).reverse(); // активні блоки в порядку обробки картинки
@@ -669,7 +680,7 @@ function jump(g,j){
 function lerpG(c,t,f){
   const l=(a,b)=>a+(b-a)*f;
   // новий блок у слоті не бере налаштувань попереднього, а плавно проступає з нуля (або з середини, якщо нуль там)
-  const swap=(o,T,mid)=>{if(o.t!==T.t||(mid===UV_MID&&SRC_U[T.t]&&(o.f|0)!==(T.f|0))){o.t=T.t;o.a=mid[T.t]?.5:0;o.b=T.b;}o.s=T.s|0;o.f=T.f|0;};
+  const swap=(o,T,mid)=>{if(o.t!==T.t){o.t=T.t;o.a=mid[T.t]?.5:0;o.b=T.b;}o.s=T.s|0;o.f=T.f|0;};
   c.u.forEach((o,i)=>{swap(o,t.u[i],UV_MID);o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
   c.c.forEach((o,i)=>{swap(o,t.c[i],C_MID);o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
