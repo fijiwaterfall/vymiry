@@ -149,12 +149,23 @@ vec3 s(vec2 u){return texture(uCam,u*uXf.xy+uXf.zw).rgb;}
 void main(){vec3 c=(s(vUv)*2.+s(vUv+vec2(uPx.x,0.))+s(vUv-vec2(uPx.x,0.))+s(vUv+vec2(0.,uPx.y))+s(vUv-vec2(0.,uPx.y)))/6.;
 o=vec4(c,dot(c,vec3(.299,.587,.114)));}`;
 
+// поля з відео для блоків: r світло, g контури, b рух (рух тримається й згасає, бо камера дає менше кадрів, ніж кроків петлі)
+const FS_FLD=HEAD+`uniform sampler2D uAna,uAnaP,uFldP;uniform vec2 uAnaRes;
+float A(vec2 q){return textureLod(uAna,q,0.).a;}
+float D(vec2 q){return abs(A(q)-textureLod(uAnaP,q,0.).a);}
+void main(){vec2 e=2./uAnaRes,q=vUv;
+  vec2 g=vec2(A(q+vec2(e.x,0.))-A(q-vec2(e.x,0.)),A(q+vec2(0.,e.y))-A(q-vec2(0.,e.y)));
+  float m=(D(q)*2.+D(q+vec2(e.x,0.))+D(q-vec2(e.x,0.))+D(q+vec2(0.,e.y))+D(q-vec2(0.,e.y)))*1.6;
+  m=max(clamp(m,0.,1.),textureLod(uFldP,q,0.).b*.94);
+  o=vec4(A(q),clamp(length(g)*7.,0.,1.),m,1.);}`;
+
 // петля: попередній кадр -> блоки зсуву -> вибірка -> блоки кольору -> змішування з камерою
-const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
+const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP,uFld;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
 uniform float uT,uFresh,uSplit,uBlur,uMode,uMAmt,uDecay;uniform vec3 uPal;
 uniform float uCon,uSat,uPiv,uLift,uSharp;uniform vec3 uBal;
 uniform float uPoleH[3],uHarm,uWarm,uCPre;
 uniform float uUT[4],uUA[4],uUB[4],uCT[3],uCA[3],uCB[3];
+uniform float uUS[4];uniform vec2 uCtr[3];
 const float TAU=6.2831853;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -178,28 +189,37 @@ vec3 colB(vec3 x,int i){
 }
 vec3 preC(vec3 v){for(int i=0;i<3;i++){if(float(i)<uCPre)v=colB(v,i);}return v;}
 float AL(vec2 q){return textureLod(uAna,q,0.).a;}
+// «звідки форма»: поле з відео, яке керує рухом блоку. 0 світло, 1 контури, 2 рух у кадрі
+float FLD(vec2 q,int s){vec3 f=textureLod(uFld,q,0.).rgb;return s==0?f.r:s==1?f.g:f.b;}
 void main(){
   float asp=uRes.x/uRes.y;
   vec2 S=vec2(asp,1.);
   vec2 p=(vUv-.5)*S;
   vec2 e=2./uRes,ea=1.5/uAnaRes;
   for(int i=0;i<4;i++){
-    int t=int(uUT[i]+.5);float a=uUA[i],b=uUB[i];
+    int t=int(uUT[i]+.5);float a=uUA[i],b=uUB[i];int sr=int(uUS[i]+.5);
     vec2 q=p/S+.5;
-    if(t==1){p=rot((a-.5)*.12)*p*(1.-(b-.5)*.06);}
+    // наближення: тягне до місця, яке вибрало відео; світле (контури, рух) пливе швидше, темне майже стоїть
+    if(t==1){vec2 c=uCtr[sr]*.7;float f=.15+1.7*FLD(q,sr);p=c+rot((a-.5)*.12*f)*(p-c)*(1.-(b-.5)*.06*f);}
     else if(t==2){float s=mix(1.5,9.,b);p+=(vec2(noise(p*s+uT*.15),noise(p*s+17.3-uT*.12))-.5)*a*.05;}
     else if(t==3){vec2 g=vec2(PL(q+vec2(e.x,0.))-PL(q-vec2(e.x,0.)),PL(q+vec2(0.,e.y))-PL(q-vec2(0.,e.y)));p+=rot(b*TAU)*g*a*.08;}
     else if(t==4){vec2 g=vec2(AL(q+vec2(ea.x,0.))-AL(q-vec2(ea.x,0.)),AL(q+vec2(0.,ea.y))-AL(q-vec2(0.,ea.y)));p+=rot(b*TAU)*g*a*.12;}
-    else if(t==5){float r=length(p);p=rot(a*.18*exp(-r*mix(1.,6.,b)))*p;}
+    // вихор: крутить навколо найсвітлішого місця / контурів / руху і сильніше там, де поле відео
+    else if(t==5){vec2 c=uCtr[sr];vec2 d=p-c;float r=length(d);p=c+rot(a*.18*exp(-r*mix(1.,6.,b))*(.4+1.2*FLD(q,sr)))*d;}
     else if(t==6){float n=2.+floor(b*6.);float seg=TAU/n;
       // центр дзеркала не посередині, а повільно блукає: тоді вихор і наближення (вони крутяться навколо середини)
       // ламають симетрію, і виходить «розплавлене дзеркало», а не рівний калейдоскоп
-      vec2 mc=vec2(sin(uT*.043+.7),cos(uT*.031+1.9))*vec2(.22,.15); // однаково для будь-якого слота, щоб центр не стрибав при перестановці
+      // центр — між блуканням і місцем, яке вибрало відео; відбиває лише там, де поле відео (світле, контури, рух)
+      vec2 mc=mix(vec2(sin(uT*.043+.7),cos(uT*.031+1.9))*vec2(.22,.15),uCtr[sr],.6);
       vec2 d=p-mc;float fa=abs(mod(atan(d.y,d.x+1e-6),seg)-seg*.5);
-      p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a));} // дзеркало проступає плавно, а не вмикається стрибком
+      float mk=mix(1.,smoothstep(.15,.5,FLD(q,sr)),.85);
+      p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a)*mk);} // дзеркало проступає плавно, а не вмикається стрибком
     else if(t==7){float bs=mix(6.,40.,b);vec2 bid=floor(q*vec2(bs*asp*.5,bs));float tt=floor(uT*mix(2.,12.,b));
       if(hash(bid+tt)>1.-a*.4)p.x+=(hash(bid*1.7+tt+3.1)-.5)*.15*a;}
-    else if(t==8){p.x+=sin(p.y*mix(4.,40.,b)+uT*2.)*a*.015;p.y+=cos(p.x*mix(3.,30.,b)-uT*1.7)*a*.01;}
+    // хвиля: брижі йдуть від обрисів, як від предмета у воді; фаза — поле відео, напрям — поперек контурів
+    else if(t==8){vec2 ga=vec2(AL(q+vec2(ea.x*2.,0.))-AL(q-vec2(ea.x*2.,0.)),AL(q+vec2(0.,ea.y*2.))-AL(q-vec2(0.,ea.y*2.)));
+      float sh=smoothstep(.005,.04,length(ga));vec2 dr=mix(vec2(.8,.6),ga/(length(ga)+1e-4),sh);
+      p+=dr*sin(FLD(q,sr)*mix(8.,40.,b)-uT*2.)*a*.012*sh;} // на рівному місці брижів немає, щоб не хитало весь кадр
     else if(t==9){float n=mix(24.,160.,b);p=mix(p,(floor(p*n)+.5)/n,a);}
   }
   vec2 su=p/S+.5;
@@ -252,7 +272,7 @@ void main(){
   else if(m==3)y=abs(x-c);
   else if(m==4)y=x+(c-textureLod(uAna,vUv,0.).rgb)*.25; // додаємо лише деталі камери, щоб не накопичувати білий
   else if(m==5){float ed=clamp(length(vec2(AL(vUv+vec2(ea.x,0.))-AL(vUv-vec2(ea.x,0.)),AL(vUv+vec2(0.,ea.y))-AL(vUv-vec2(0.,ea.y))))*6.,0.,1.);y=mix(x,c,ed);}
-  else if(m==6){float mo=clamp(abs(textureLod(uAna,vUv,0.).a-textureLod(uAnaP,vUv,0.).a)*10.,0.,1.);y=mix(x,c,mo);}
+  else if(m==6){float mo=textureLod(uFld,vUv,0.).b;y=mix(x,c,mo);}
   y=mix(x,y,uMAmt);
   o=vec4(clamp(mix(y,c,uFresh),0.,1.),1.);
 }`;
@@ -324,8 +344,8 @@ function prog(fs,vs){
   for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name.replace('[0]','');u[nm]=gl.getUniformLocation(p,nm);}
   return {p,u};
 }
-let P_ANA,P_FB,P_BLIT,P_PRB,P_PT;
-try{P_ANA=prog(FS_ANA);P_FB=prog(FS_FB);P_BLIT=prog(FS_BLIT);P_PRB=prog(FS_PRB);P_PT=prog(FS_PT,VS_PT);}
+let P_ANA,P_FLD,P_FB,P_BLIT,P_PRB,P_PT;
+try{P_ANA=prog(FS_ANA);P_FLD=prog(FS_FLD);P_FB=prog(FS_FB);P_BLIT=prog(FS_BLIT);P_PRB=prog(FS_PRB);P_PT=prog(FS_PT,VS_PT);}
 catch(e){err('Помилка графіки: '+e.message);throw e;}
 const vaoPt=gl.createVertexArray(); // точкам буфери не потрібні: місце рахується з номера
 const PMAX=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]||64;
@@ -357,6 +377,18 @@ function drop(T){if(T){gl.deleteTexture(T.t);gl.deleteFramebuffer(T.f);}}
 const camT=tex(1,1,false);
 const probe=target(32,96,false);
 const px=new Uint8Array(32*96*4);
+// куди дивиться відео: найсвітліше місце, найбільше контурів, найбільше руху (у координатах петлі, центр екрана = 0)
+const ctr=new Float32Array(6),ctrT=new Float32Array(6),camPrev=new Float32Array(1024);let camPrevOk=false;
+function track(camM){
+  const asp=rw/rh,W=[0,0,0],X=[0,0,0],Y=[0,0,0];
+  for(let y=1;y<31;y++)for(let x=1;x<31;x++){const i=y*32+x,l=px[i*4+1]/255;
+    const bw=Math.max(0,l-camM-.05),gx=(px[(i+1)*4+1]-px[(i-1)*4+1])/255,gy=(px[(i+32)*4+1]-px[(i-32)*4+1])/255,d=camPrevOk?l-camPrev[i]:0;
+    const w=[bw*bw,gx*gx+gy*gy,d*d],u=((x+.5)/32-.5)*asp,v=(y+.5)/32-.5;
+    for(let k=0;k<3;k++){W[k]+=w[k];X[k]+=w[k]*u;Y[k]+=w[k]*v;}}
+  for(let i=0;i<1024;i++)camPrev[i]=px[i*4+1]/255;camPrevOk=true;
+  const minW=[.3,.4,.08]; // якщо поля майже немає, центр лишається, де був
+  for(let k=0;k<3;k++)if(W[k]>minW[k]){ctrT[k*2]=X[k]/W[k];ctrT[k*2+1]=Y[k]/W[k];}
+}
 // точність петлі: 16 біт на колір замість 8. На 8 бітах слабке згасання, розмиття й малі зсуви
 // округлюються, і пікселі «застрягають». Якщо телефон не вміє малювати в 16 біт, лишаємо 8.
 const HP_OK=(()=>{
@@ -368,7 +400,7 @@ const HP_OK=(()=>{
 let hp=HP_OK;
 
 /* ---------- розмір і джерело ---------- */
-let rw=0,rh=0,qual=1,anaA=null,anaB=null,fbA=null,fbB=null,resetN=4;
+let rw=0,rh=0,qual=1,anaA=null,anaB=null,fldA=null,fldB=null,fbA=null,fbB=null,resetN=4;
 let src=null,kind='',srcW=1,srcH=1,mirror=false,needUp=true,stream=null,facing='user';
 let xf=[1,-1,0,1];
 function updXf(){
@@ -386,9 +418,9 @@ function resize(){
   const w=Math.max(64,Math.round(cw*k)),h=Math.max(64,Math.round(ch*k));
   if(w===rw&&h===rh)return;
   rw=w;rh=h;cv.width=w;cv.height=h;
-  [anaA,anaB,fbA,fbB].forEach(drop);
+  [anaA,anaB,fldA,fldB,fbA,fbB].forEach(drop);
   const aw=Math.max(32,Math.round(w/5)),ah=Math.max(32,Math.round(h/5));
-  anaA=target(aw,ah,true);anaB=target(aw,ah,true);
+  anaA=target(aw,ah,true);anaB=target(aw,ah,true);fldA=target(aw,ah,false);fldB=target(aw,ah,false);
   fbA=target(w,h,true,gl.MIRRORED_REPEAT,hp);fbB=target(w,h,true,gl.MIRRORED_REPEAT,hp);
   resetN=4;updXf();
 }
@@ -406,6 +438,7 @@ function setHP(v){
   const b=$('bHP');b.textContent=hp?'16 біт':'8 біт';b.setAttribute('aria-pressed',hp?'true':'false');
 }
 function setSrc(el,k,w,h){
+  camPrevOk=false;
   src=el;kind=k;srcW=w||1;srcH=h||1;needUp=true;resetN=4;updXf();
   $('bFlip').style.visibility=k==='cam'?'visible':'hidden';
 }
@@ -540,13 +573,17 @@ const pickDef=(others,prev)=>{const s=(others||[]).some(t=>STRONG_U[t]);
   return pick(UV_W.map((v,t)=>ROLE_U[t]!==1?0:v*(s&&STRONG_U[t]?.3:1)*(prev===6&&CENTRAL_U[t]?.3:1)*(prev===t?.15:1)));};
 const pickB=others=>pick(UV_W.map((v,t)=>!isB(t)?0:v*((others||[]).includes(t)?.15:1)));
 const blkA=t=>isB(t)?.3+.5*R():R(); // будівельник частіше помірний, ніж на повну
+// ген «звідки форма» (f): рух блоку бере форму з відео — 0 світло, 1 контури, 2 рух у кадрі
+const SRC_U=[0,1,0,0,0,1,1,0,1,0]; // поки лише наближення, вихор, дзеркало, хвиля
+const SRC_N=['від світла','по контурах','від руху'];
+const srcPick=()=>wpick([.45,.3,.25]);
 const imgOf=g=>g.u.filter(o=>o.t).reverse(); // активні блоки в порядку обробки картинки
 function setImg(g,img){g.u=img.slice().reverse();while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});}
 // прибирання після кубика чи стрибка: щонайменше 2 блоки зсуву; будівельник у кінці лише якщо вимір це дозволяє (raw)
 // прибирання після кубика чи стрибка: щонайменше 2 блоки зсуву й 1 блок кольору;
 // будівельник у кінці лише якщо вимір це дозволяє (raw). Нові блоки без вух: їх роздає fillBands
 function tidy(g){
-  const img=imgOf(g),nb=t=>({t,a:blkA(t),b:R(),s:0});
+  const img=imgOf(g),nb=t=>({t,a:blkA(t),b:R(),s:0,f:srcPick()});
   while(img.length<2)img.push(nb(pickNext(img.length?img[img.length-1].t:0,img.map(o=>o.t))));
   const L=img.length-1;
   if(!g.raw&&isB(img[L].t)){
@@ -563,7 +600,7 @@ function tidy(g){
    → КУДИ ПЛИВЕ (наближення, інколи) → ЯКИМ КОЛЬОРОМ (1–3 блоки кольору, палітра) → ЯК ЗУСТРІЧАЄ КАМЕРУ (режим змішування).
    Слова інколи пропускаються, повторюються або міняються місцями, як у вірші. */
 function randG0(){
-  const img=[],ts=()=>img.map(o=>o.t),last=()=>img.length?img[img.length-1].t:0,add=t=>img.push({t,a:blkA(t),b:R(),s:0});
+  const img=[],ts=()=>img.map(o=>o.t),last=()=>img.length?img[img.length-1].t:0,add=t=>img.push({t,a:blkA(t),b:R(),s:0,f:srcPick()});
   const rs=R(),cStruct=rs>=.62&&rs<.8; // 62% будівельник зсуву, 18% структура з кольору, 20% просто камера
   if(rs<.62){add(pickB());if(R()<.1)add(pickB(ts()));}
   add(pickDef(ts(),last()));if(R()<.3)add(pickDef(ts(),last()));
@@ -594,7 +631,8 @@ function jump(g,j){
   // заміна блоків з урахуванням сусіда: йдемо від кінця масиву (= початку обробки картинки)
   for(let i=3;i>=0;i--){const o=n.u[i];
     if(R()<pt){let prev=0;for(let k=i+1;k<4;k++)if(n.u[k].t){prev=n.u[k].t;break;}
-      o.t=(i===0||R()<.7)?pickNext(prev,n.u.filter(x=>x!==o&&x.t).map(x=>x.t)):0;}
+      const t0=o.t;o.t=(i===0||R()<.7)?pickNext(prev,n.u.filter(x=>x!==o&&x.t).map(x=>x.t)):0;if(o.t!==t0)o.f=srcPick();}
+    if(j>=.3&&R()<pt*.5)o.f=srcPick(); // від середнього стрибка блок інколи бере форму з іншого
     o.a=w(o.a);o.b=w(o.b);}
   if(R()<pt*.3)n.raw=R()<1/8?1:0;
   n.mf=w(n.mf);
@@ -631,7 +669,7 @@ function jump(g,j){
 function lerpG(c,t,f){
   const l=(a,b)=>a+(b-a)*f;
   // новий блок у слоті не бере налаштувань попереднього, а плавно проступає з нуля (або з середини, якщо нуль там)
-  const swap=(o,T,mid)=>{if(o.t!==T.t){o.t=T.t;o.a=mid[T.t]?.5:0;o.b=T.b;}o.s=T.s|0;};
+  const swap=(o,T,mid)=>{if(o.t!==T.t||(mid===UV_MID&&SRC_U[T.t]&&(o.f|0)!==(T.f|0))){o.t=T.t;o.a=mid[T.t]?.5:0;o.b=T.b;}o.s=T.s|0;o.f=T.f|0;};
   c.u.forEach((o,i)=>{swap(o,t.u[i],UV_MID);o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
   c.c.forEach((o,i)=>{swap(o,t.c[i],C_MID);o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
@@ -655,7 +693,7 @@ function cPre(g){let k=0;g.c.forEach((o,i)=>{if(o.t===2||o.t===6)k=i+1;});return
 // рядок виміру в тому порядку, в якому обробляється картинка
 function chainHTML(g){
   const ear=o=>micOn&&o.s?' ('+BAND_N[o.s]+')':'',k=cPre(g);
-  const parts=imgOf(g).map(o=>UV_N[o.t]+ear(o));
+  const parts=imgOf(g).map(o=>UV_N[o.t]+(SRC_U[o.t]?' '+SRC_N[o.f|0]:'')+ear(o));
   g.c.forEach((o,i)=>{if(o.t&&i<k)parts.push(C_N[o.t]+ear(o));});
   if(g.split>.3)parts.push('розшарування');
   if(g.blur>.35)parts.push('розмиття');
@@ -664,7 +702,7 @@ function chainHTML(g){
 }
 
 let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
-let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
+let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2,f:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
@@ -686,6 +724,7 @@ function showPal(){
 }
 window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),g.pt||{});g.col=Object.assign(randCol(),g.col||{});if(g.mf==null)g.mf=.5;if(g.raw==null)g.raw=0;
   g.u=g.u.slice(0,4);g.c=g.c.slice(0,3);while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});while(g.c.length<3)g.c.push({t:0,a:.5,b:.5,s:0});
+  g.u.forEach(o=>{o.f=[0,1,2].includes(o.f)?o.f:0;});
   const df=isDeaf(g);g.u.concat(g.c).forEach(o=>{if(!o.t)o.s=0;});tidy(g);if(!df)fillBands(g);tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
 showG();
 
@@ -839,7 +878,8 @@ function doProbe(F,A){
      let sx2=0,sy2=0;for(const d of [-1,0,1]){const k=(best+d+B)%B;sx2+=vx2[k];sy2+=vy2[k];}
      const hNew=fr1(Math.atan2(sy2,sx2)/6.2831853);
      camHue=fr1(camHue+(fr1(hNew-camHue+.5)-.5)*.05);}} // повільно (~4 с), щоб палітра не смикалась
-  stat={m,sd,chr,camSd,camCh,camM,cast,camHue};
+  track(camM);
+  stat={m,sd,chr,camSd,camCh,camM,cast,camHue,ctr:Array.from(ctr,v=>+v.toFixed(2))};
   showPal();
   if(clar>0){
     const tSd=Math.min(.26,Math.max(.15,camSd*1.15)),tCh=Math.min(.32,Math.max(.14,camCh*1.25));
@@ -875,6 +915,14 @@ function loopStep(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,camT);
   gl.uniform1i(P_ANA.u.uCam,0);gl.uniform4fv(P_ANA.u.uXf,xf);gl.uniform2f(P_ANA.u.uPx,.5/A.w,.5/A.h);
   gl.drawArrays(gl.TRIANGLES,0,3);
+  // 1б. поля світла, контурів і руху для блоків
+  {const F=fldB;fldB=fldA;fldA=F;
+   gl.bindFramebuffer(gl.FRAMEBUFFER,fldA.f);gl.useProgram(P_FLD.p);
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,A.t);
+   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,AP.t);
+   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,fldB.t);
+   gl.uniform1i(P_FLD.u.uAna,0);gl.uniform1i(P_FLD.u.uAnaP,1);gl.uniform1i(P_FLD.u.uFldP,2);gl.uniform2f(P_FLD.u.uAnaRes,A.w,A.h);
+   gl.drawArrays(gl.TRIANGLES,0,3);}
   // 2. петля
   let fresh=.008+(1-.008)*Math.pow(1-depth,3);
   // сильний рух (вихор, хвиля, збій) сам трохи домішує камеру, щоб не вимити картинку; наскільки — ген mf
@@ -888,7 +936,8 @@ function loopStep(){
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,camT);
   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,A.t);
   gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,AP.t);
-  const u=P_FB.u;
+  gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,fldA.t);
+  const u=P_FB.u;gl.uniform1i(u.uFld,4);
   gl.uniform1i(u.uPrev,0);gl.uniform1i(u.uCam,1);gl.uniform1i(u.uAna,2);gl.uniform1i(u.uAnaP,3);
   gl.uniform4fv(u.uXf,xf);gl.uniform2f(u.uRes,rw,rh);gl.uniform2f(u.uAnaRes,A.w,A.h);
   gl.uniform1f(u.uT,simT);gl.uniform1f(u.uFresh,fresh);
@@ -901,6 +950,7 @@ function loopStep(){
    gl.uniform1f(u.uHarm,k);gl.uniform1f(u.uWarm,k?C.wc*C.wk:0);}
   gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,new Float32Array(cur.u.map(earU)));gl.uniform1fv(u.uUB,new Float32Array(cur.u.map(earUB)));
   gl.uniform1f(u.uCPre,cPre(cur));
+  gl.uniform1fv(u.uUS,new Float32Array(cur.u.map(o=>o.f|0)));gl.uniform2fv(u.uCtr,ctr);
   gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,new Float32Array(cur.c.map(earC)));gl.uniform1fv(u.uCB,fC('b'));
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(ptMix>.01)stampPoints(Math.max(fresh,guard));
@@ -938,6 +988,7 @@ function frame(now){
     try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);needUp=false;}catch(e){}
   }
   lerpG(cur,tgt,1-Math.exp(-dt*4/flight));
+  for(let k=0;k<6;k++)ctr[k]+=(ctrT[k]-ctr[k])*(1-Math.exp(-dt*(k>=4?1.5:.6))); // центри пливуть плавно, рух — швидше
   hearStep(dt);
   // точки: сила плавно, а форма/режим/густота міняються, лише коли точки згасли
   {const P=cur.pt,T=tgt.pt,f=1-Math.exp(-dt*3/flight);
