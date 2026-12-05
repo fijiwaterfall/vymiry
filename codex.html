@@ -294,7 +294,10 @@ window.createDimensionRenderer = function createDimensionRenderer(canvas) {
     }
     void main(){
       vec2 shape=vec2(aspect,1.);
-      mat2 grain=turn(angle), reverseGrain=transpose(grain);
+      // One inherited rhythm drives the primary movement and the direction of its marks.
+      float breath=sin(phase+TAU*clock/mix(21.,59.,memory));
+      float heading=angle+(.04+.13*skin)*breath;
+      mat2 grain=turn(heading), reverseGrain=transpose(grain);
       vec2 origin=(uv-.5)*shape,p=origin;
       float facets=smoothstep(.23,.77,skin);
       vec2 pitch=mix(vec2(.42,1.9),vec2(.91,1.1),facets);
@@ -310,6 +313,7 @@ window.createDimensionRenderer = function createDimensionRenderer(canvas) {
         vec2 normal=grad/(length(grad)+.025),tangent=vec2(-normal.y,normal.x);
         float signal=w.w<.5?sampleField.r:w.w<1.5?contrast:sampleField.a;
         float force=w.y*mix(.18,1.,signal);
+        if(i==0)force*=1.45+.50*breath;
         force*=wake[i]>0.5?mix(.13,1.,sampleField.a):wake[i]<-.5?mix(1.,.18,sampleField.a):1.;
         float b=w.z;
         vec2 d=vec2(0.);
@@ -331,7 +335,7 @@ window.createDimensionRenderer = function createDimensionRenderer(canvas) {
           d=vec2(-radius.y,radius.x)*exp(-length(radius)*mix(2.,7.,b))*.09;
         }
         if(kind==6){
-          vec2 axis=vec2(cos(angle+b*2.),sin(angle+b*2.));
+          vec2 axis=vec2(cos(heading+b*2.),sin(heading+b*2.));
           float side=dot(p,axis)-.13*sin(phase);
           d=-2.*min(0.,side)*axis;
         }
