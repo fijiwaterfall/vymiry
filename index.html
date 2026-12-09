@@ -120,7 +120,13 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
     <button class="tg" id="dVort" aria-pressed="true">Нові вихори</button>
     <button class="tg" id="dCin" aria-pressed="true">Колір на вхід</button>
     <button class="tg" id="dPost" aria-pressed="true">Без каламуті</button>
+    <button class="tg" id="dCmp" aria-pressed="true">Композиція</button>
   </div>
+  <h3>Композиція</h3>
+  <div class="chips" id="dCmpF"></div>
+  <div class="chips" id="dCmpM" style="margin-top:6px"></div>
+  <div class="chips" id="dCmpP" style="margin-top:6px"></div>
+  <div class="row"><label for="dDl">Затримка</label><input id="dDl" type="range" min="1" max="18" value="4"><output id="oDl">4 кадри</output></div>
   <h3>Налаштування</h3>
   <div class="row"><label for="sT">Поріг</label><input id="sT" type="range" min="10" max="90" value="45"><output id="oT">45%</output></div>
   <div class="row"><label for="sF">Переліт</label><input id="sF" type="range" min="1" max="40" value="10"><output id="oF">1.0 с</output></div>
@@ -182,6 +188,32 @@ vec3 cIn(vec3 c){if(uCin<.5)return c;
     else if(t==5&&a<.5)c=(c-.5)*(1.+(a-.5)*.8)+.5;
     else if(t==7&&a<.5)c=mix(vec3(cinL(c)),c,1.+(a-.5)*.9);}
   return c;}`;
+// композиційний блок: заповнення × режим × маска × трансформація (етап 2).
+// Потребує в шейдері: uCam, uXf, uFld, uPrev, rot(), cIn(). Додати нову маску чи режим — один рядок тут.
+const COMP=`uniform sampler2D uPast,uNow;uniform vec4 uCm,uCx;uniform float uCg;
+vec3 compose(vec3 base,vec2 uv){
+  int fill=int(uCm.x+.5),mode=int(uCm.y+.5),mk=int(uCm.z+.5);float amt=uCm.w;
+  if(amt<=0.)return base;
+  vec2 q=rot(uCx.y)*(uv-.5)/max(uCx.x,.2)+.5+uCx.zw;               // трансформація заповнення: масштаб, поворот, зсув
+  vec3 f;
+  if(fill==0)f=cIn(texture(uCam,q*uXf.xy+uXf.zw).rgb);                // камера зараз
+  else if(fill==1)f=cIn(textureLod(uPast,q,0.).rgb);                  // камера кілька кадрів тому
+  else if(fill==2)f=clamp(abs(cIn(textureLod(uNow,q,0.).rgb)-cIn(textureLod(uPast,q,0.).rgb))*uCg,0.,1.); // рух: різниця останнього кадру й того, що був кілька кадрів тому (обидва з пам'яті)
+  else f=textureLod(uPrev,q,0.).rgb;                                  // попередній стан виміру
+  vec3 y;
+  if(mode==0)y=f;                                                     // звичайне
+  else if(mode==1)y=clamp(abs(base-f)*uCg,0.,1.);                     // різниця
+  else if(mode==2)y=base+f-2.*base*f;                                 // виключення
+  else if(mode==3)y=1.-(1.-base)*(1.-f);                              // екран
+  else if(mode==4)y=base*f;                                           // множення
+  else if(mode==5)y=mix(2.*base*f,1.-2.*(1.-base)*(1.-f),step(.5,base)); // перекриття
+  else y=mix(2.*base*f+base*base*(1.-2.*f),sqrt(max(base,0.))*(2.*f-1.)+2.*base*(1.-f),step(.5,f)); // м'яке світло
+  float m=1.;
+  if(mk==1)m=smoothstep(.05,.4,textureLod(uFld,uv,0.).b);             // лише там, де рух
+  return mix(base,clamp(y,0.,1.),amt*m);
+}`;
+// кадр камери в пам'ять (для «камери кілька кадрів тому»)
+const FS_CAMCP=HEAD+`uniform sampler2D uCam;uniform vec4 uXf;void main(){o=vec4(texture(uCam,vUv*uXf.xy+uXf.zw).rgb,1.);}`;
 // маленька розмита копія кадру камери: колір + яскравість
 const FS_ANA=HEAD+`uniform sampler2D uCam;uniform vec4 uXf;uniform vec2 uPx;
 vec3 s(vec2 u){return texture(uCam,u*uXf.xy+uXf.zw).rgb;}
@@ -202,7 +234,7 @@ void main(){vec2 e=2./uAnaRes,q=vUv;
   o=vec4(A(q),clamp(length(g)*7.,0.,1.),m,an);}`;
 
 // петля: попередній кадр -> блоки зсуву -> вибірка -> блоки кольору -> змішування з камерою
-const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP,uFld;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
+const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP,uFld;uniform float uCpos;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
 uniform float uT,uFresh,uSplit,uBlur,uMode,uMAmt,uDecay;uniform vec3 uPal;
 uniform float uCon,uSat,uPiv,uLift,uSharp,uBk,uPrism,uSq,uVort,uCin,uPost,uCamM;uniform vec3 uBal;
 uniform float uPoleH[3],uHarm,uWarm,uCPre;
@@ -250,6 +282,7 @@ vec3 cIn(vec3 c){if(uCin<.5)return c;
     else if(t==5&&a<.5)c=(c-.5)*(1.+(a-.5)*.8)+.5;               // м'якша камера
     else if(t==7&&a<.5)c=mix(vec3(L(c)),c,1.+(a-.5)*.9);}        // пастельна камера
   return c;}
+`+COMP+`
 vec3 preC(vec3 v){for(int i=0;i<3;i++){if(float(i)<uCPre)v=colB(v,i);}return v;}
 float AL(vec2 q){return textureLod(uAna,q,0.).a;}
 // «звідки форма»: поле з відео, яке керує рухом блоку. 0 світло, 1 контури, 2 рух у кадрі
@@ -405,6 +438,7 @@ void main(){
   float lx=L(x);x=lx+(x-lx)*(1.+uSat);
   x=max(x-uBk,0.)/(1.-uBk); // чорна точка: тіні глибшають, а не сповзають у сірий туман
   x=clamp(x,0.,1.)*(1.-uDecay*.06);
+  if(uCpos<.5)x=compose(x,vUv); // композиційний блок усередині петлі (результат накопичується й мутує)
   vec3 c=cIn(texture(uCam,vUv*uXf.xy+uXf.zw).rgb);
   int m=int(uMode+.5);
   vec3 y=x;
@@ -419,6 +453,9 @@ void main(){
 }`;
 
 const FS_BLIT=HEAD+`uniform sampler2D uS;void main(){o=vec4(textureLod(uS,vUv,0.).rgb,1.);}`;
+const FS_DISP=HEAD+CIN+`uniform sampler2D uS,uPrev,uCam,uFld;uniform vec4 uXf;
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}`+COMP+`
+void main(){o=vec4(compose(textureLod(uS,vUv,0.).rgb,vUv),1.);}`;
 
 // точки: сітка з N точок, кожна сама знаходить своє місце за номером, бере колір петлі
 // і за яскравістю росте (розмір), стікає вздовж перепадів (течія) або піднімається (рельєф).
@@ -554,8 +591,8 @@ function prog(fs,vs){
   for(let i=0;i<n;i++){const nm=gl.getActiveUniform(p,i).name.replace('[0]','');u[nm]=gl.getUniformLocation(p,nm);}
   return {p,u};
 }
-let P_CR,P_ST,P_ANA,P_FLD,P_FB,P_BLIT,P_PRB,P_PT;
-try{P_ANA=prog(FS_ANA);P_FLD=prog(FS_FLD);P_FB=prog(FS_FB);P_BLIT=prog(FS_BLIT);P_PRB=prog(FS_PRB);P_PT=prog(FS_PT,VS_PT);P_CR=prog(FS_CR,VS_CR);P_ST=prog(FS_ST,VS_ST);}
+let P_CR,P_ST,P_ANA,P_FLD,P_FB,P_BLIT,P_PRB,P_PT,P_DISP,P_CAMCP;
+try{P_ANA=prog(FS_ANA);P_FLD=prog(FS_FLD);P_FB=prog(FS_FB);P_BLIT=prog(FS_BLIT);P_DISP=prog(FS_DISP);P_CAMCP=prog(FS_CAMCP);P_PRB=prog(FS_PRB);P_PT=prog(FS_PT,VS_PT);P_CR=prog(FS_CR,VS_CR);P_ST=prog(FS_ST,VS_ST);}
 catch(e){err('Помилка графіки: '+e.message);throw e;}
 const vaoPt=gl.createVertexArray(); // точкам буфери не потрібні: місце рахується з номера
 const PMAX=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1]||64;
@@ -585,6 +622,8 @@ function target(w,h,mip,wrap,f16){
 }
 function drop(T){if(T){gl.deleteTexture(T.t);gl.deleteFramebuffer(T.f);}}
 const camT=tex(1,1,false);
+// пам'ять останніх кадрів камери (половина роздільності) — для «камери кілька кадрів тому» й «руху» в композиційному блоці
+const RING=20;let ring=[],ringH=0,ringN=0,lastVT=-1;
 const probe=target(32,96,false);
 const px=new Uint8Array(32*96*4);
 // куди дивиться відео: найсвітліше місце, найбільше контурів, найбільше руху (у координатах петлі, центр екрана = 0)
@@ -637,7 +676,8 @@ function resize(){
   const w=Math.max(64,Math.round(cw*k)),h=Math.max(64,Math.round(ch*k));
   if(w===rw&&h===rh)return;
   rw=w;rh=h;cv.width=w;cv.height=h;
-  [anaA,anaB,fldA,fldB,fbA,fbB].forEach(drop);
+  [anaA,anaB,fldA,fldB,fbA,fbB,...ring].forEach(drop);
+  ring=[];ringH=0;ringN=0; // пам'ять кадрів створюється лише тоді, коли вимір її потребує
   const aw=Math.max(32,Math.round(w/5)),ah=Math.max(32,Math.round(h/5));
   anaA=target(aw,ah,true);anaB=target(aw,ah,true);fldA=target(aw,ah,false);fldB=target(aw,ah,false);
   fbA=target(w,h,true,gl.MIRRORED_REPEAT,hp);fbB=target(w,h,true,gl.MIRRORED_REPEAT,hp);
@@ -657,7 +697,7 @@ function setHP(v){
   const b=$('bHP');b.textContent=hp?'16 біт':'8 біт';b.setAttribute('aria-pressed',hp?'true':'false');
 }
 function setSrc(el,k,w,h){
-  camPrevOk=false;fsT[2]=fs[2]=0;wkEnv=0;
+  camPrevOk=false;fsT[2]=fs[2]=0;wkEnv=0;ringN=0;lastVT=-1;
   src=el;kind=k;srcW=w||1;srcH=h||1;needUp=true;resetN=4;updXf();
   $('bFlip').style.visibility=k==='cam'?'visible':'hidden';
 }
@@ -755,6 +795,12 @@ let camHue=.08; // найпомітніший відтінок камери (о�
 const randHw=()=>({on:R()<.6?1:0,k:R(),ang:(R()-.5)*2.4,st:.35+.65*R()});
 const hwOf=g=>{if(g.hw)return g.hw;const t=Math.max(0,Math.min(1,(g.pal[0]-.35)/.3));return {on:1,k:t*t*(3-2*t),ang:(g.pal[1]-.5)*2.4,st:1};};
 const HW_N=h=>!h.on?'':h.k<.35?'Волокна':h.k>.65?'Грані':'Волокна й грані';
+// ген «композиція» (етап 2): fill що (0 камера, 1 камера в минулому, 2 рух, 3 попередній стан), mode як змішується (0..6),
+// mk де (0 усюди, 1 де рух), pos куди (0 у петлі, 1 поверх), amt сила, dl затримка в кадрах, sc/rot/ox/oy трансформація заповнення
+const FILL_N=['камера','камера в минулому','рух','попередній стан'],MODE_N=['звичайно','різниця','виключення','екран','множення','перекриття',"м'яке світло"];
+const randCmp=()=>{const pos=R()<.5?0:1,tr=R()<.4;
+  return {on:R()<.35?1:0,fill:wpick([.15,.3,.35,.2]),mode:wpick([.15,.25,.15,.15,.1,.1,.1]),mk:R()<.4?1:0,pos,
+    amt:pos?.35+.55*R():.25+.35*R(),dl:2+ri(15),sc:tr?.85+.35*R():1,rot:tr?(R()-.5)*.6:0,ox:tr?(R()-.5)*.1:0,oy:tr?(R()-.5)*.1:0};};
 const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
 // ген «вуха»: кожен блок може слухати одну смугу звуку (s: 0 нічого, 1 бас, 2 середина, 3 верхи)
 const BAND_N=['','бас','середина','верхи'];
@@ -878,6 +924,7 @@ function randG0(){
   const g={u:[],c,
     split:R()*R(),blur:R()*R()*R(),mode:ri(7),mAmt:.4+R()*.6,decay:R()*R(),pal:[R(),R(),R()],
     pt:randPt(R()<.25),col:randCol(),hw:randHw(),
+    cmp:randCmp(),
     ver:1,                // версія правил: без неї (старі виміри) — як у контрольній версії
     cl:.3+.35*R(),        // ясність: наскільки петля тримає контраст і колір камери (замість повзунка)
     sq:R()<.25?1:0,       // квантизація призми: навмисний піксельний глітч замість плавної веселки
@@ -901,6 +948,9 @@ function jump(g,j){
     o.a=w(o.a);o.b=w(o.b);}
   if(R()<pt*.3)n.raw=R()<1/8?1:0;
   n.mf=w(n.mf);
+  {const C=n.cmp?Object.assign({},n.cmp):Object.assign(randCmp(),{on:0});if(R()<pt*.4)C.on=C.on?0:1;
+   if(j>=.3&&R()<pt*.5){const D=randCmp();C.fill=D.fill;C.mode=D.mode;C.mk=D.mk;C.pos=D.pos;C.amt=D.amt;}
+   C.amt=Math.min(.9,Math.max(.2,w(C.amt)));C.dl=Math.max(2,Math.min(16,Math.round(C.dl+gauss()*s*4)));n.cmp=C;}
   if(n.cl==null)n.cl=.6;if(n.bk==null)n.bk=0;n.cl=Math.min(.75,Math.max(.2,w(n.cl)));if(R()<pt*.3)n.sq=n.sq?0:1;if(R()<pt*.4)n.bk=n.bk?0:.3+.7*R();else if(n.bk)n.bk=Math.max(.2,w(n.bk));
   {const h=Object.assign({},hwOf(n));if(R()<pt*.4)h.on=h.on?0:1;h.k=w(h.k);h.ang+=gauss()*s*.6;h.st=Math.max(.2,w(h.st));n.hw=h;} // почерк: малий стрибок підкручує, від середнього може з'явитись чи зникнути
   if(!n.wk)n.wk=randWk();
@@ -947,6 +997,11 @@ function lerpG(c,t,f){
   c.u.forEach((o,i)=>{swap(o,t.u[i],UV_MID);o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
   c.c.forEach((o,i)=>{swap(o,t.c[i],C_MID);o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
+  {const T=t.cmp;if(!T){if(c.cmp){c.cmp.e=(c.cmp.e||0)*(1-f);if(c.cmp.e<.003)c.cmp=null;}}else{let C=c.cmp;if(!C)C=c.cmp=Object.assign({},T,{e:0});
+    const same=C.fill===T.fill&&C.mode===T.mode&&C.mk===T.mk&&C.pos===T.pos&&C.dl===T.dl;
+    C.e=(C.e||0)+((same?T.on*T.amt:0)-(C.e||0))*f; // композиція проступає й згасає плавно; новий склад — лише коли старий згас
+    if(same){C.on=T.on;C.amt=T.amt;C.sc=l(C.sc,T.sc);C.rot=l(C.rot,T.rot);C.ox=l(C.ox,T.ox);C.oy=l(C.oy,T.oy);}
+    else if(C.e<.03)Object.assign(C,T,{e:0});}}
   if(!t.hw)c.hw=null; // старий вимір: почерк щокадру з палітри, як раніше
   else{const T=t.hw,C=c.hw||hwOf(c),e0=C.e==null?C.on*C.st:C.e;c.hw={on:T.on,k:l(C.k,T.k),ang:l(C.ang,T.ang),st:T.st,e:l(e0,T.on*T.st)};} // почерк проступає й згасає плавно
   c.ver=t.ver|0;c.sq=t.sq|0;c.cl=l(c.cl==null?.6:c.cl,t.cl==null?.6:t.cl);c.bk=l(c.bk||0,t.bk||0);
@@ -978,10 +1033,10 @@ function chainHTML(g){
   if(g.split>.3)parts.push(g.sq?'піксельне розшарування':'призма');
   if(g.blur>.35)parts.push('розмиття');
   g.c.forEach((o,i)=>{if(o.t&&i>=k)parts.push(cn(o)+ear(o));});
-  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(micOn&&isDeaf(g)?' · глухий':'')+(g.pt.on?' · '+ptName(g.pt)+(g.pt.w===1?' (від жесту)':'')+', '+PT_B[g.pt.bl]+((g.pt.k|0)===0&&g.pt.wh?', по контурах':''):'')+'</em>';
+  return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(micOn&&isDeaf(g)?' · глухий':'')+(g.cmp&&g.cmp.on?' · склад: '+FILL_N[g.cmp.fill]+', '+MODE_N[g.cmp.mode]+(g.cmp.mk?', де рух':'')+(g.cmp.pos?' (поверх)':' (у петлі)'):'')+(g.pt.on?' · '+ptName(g.pt)+(g.pt.w===1?' (від жесту)':'')+', '+PT_B[g.pt.bl]+((g.pt.k|0)===0&&g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
-const dbg={on:false,hw:true,stab:true,prism:true,vort:true,cin:true,post:true,iso:null,amt:1,frozen:false}; // тестовий режим
+const dbg={on:false,hw:true,stab:true,prism:true,vort:true,cin:true,post:true,cmp:true,iso:null,amt:1,frozen:false}; // тестовий режим
 let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
 let tgt={ver:1,cl:.5,bk:0,sq:0,u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2,f:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
@@ -1020,6 +1075,9 @@ function normG(g){
   g.u.forEach(o=>{o.f=[0,1,2].includes(o.f)?o.f:0;o.w=[1,-1].includes(o.w)?o.w:0;});{const W=Object.assign({th:.25,ta:.3,tr:3},g.wk||{}),c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,+v)):d;
   g.wk={th:c(W.th,.05,.4,.25),ta:c(W.ta,.15,.8,.3),tr:c(W.tr,1,7,3)};g.pt.w=+g.pt.w===1?1:0;}
   {const c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,+v)):d;if(g.cl!=null)g.cl=c(g.cl,.2,.75,.6);if(g.bk!=null)g.bk=c(g.bk,0,1,0);if(g.sq!=null)g.sq=+g.sq===1?1:0;if(g.ver!=null)g.ver=+g.ver>=1?1:0;}
+  if(g.cmp){const C=g.cmp;g.cmp={on:+C.on===1?1:0,fill:ci(C.fill,0,3,1),mode:ci(C.mode,0,6,1),mk:ci(C.mk,0,1,0),pos:ci(C.pos,0,1,1),
+    amt:Number.isFinite(+C.amt)?Math.min(1,Math.max(0,+C.amt)):.5,dl:ci(C.dl,1,18,4),sc:Number.isFinite(+C.sc)?Math.min(2,Math.max(.5,+C.sc)):1,
+    rot:Number.isFinite(+C.rot)?+C.rot:0,ox:Number.isFinite(+C.ox)?+C.ox:0,oy:Number.isFinite(+C.oy)?+C.oy:0};}
   if(g.hw){const h=g.hw,c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,+v)):d;g.hw={on:+h.on===1?1:0,k:c(h.k,0,1,.5),ang:c(h.ang,-3.2,3.2,0),st:c(h.st,0,1,.7)};}
   const df=isDeaf(g);g.u.concat(g.c).forEach(o=>{if(!o.t)o.s=0;});tidy(g);if(!df)fillBands(g);return g;}
 window.__g=g=>{if(g){tgt=normG(g);cur=clone(tgt);showG();}return clone(tgt);}; // для перевірки з консолі
@@ -1066,14 +1124,29 @@ function dbgFill(){
   imgOf(tgt).forEach(o=>{const i=tgt.u.indexOf(o);chip((o.v&&VAR_NU[o.t]||UV_N[o.t]),{k:'u',i});});
   const nc=(tgt.ver|0)>=1&&dbg.cin;tgt.c.forEach((o,i)=>{if(o.t)chip(o.t===3&&o.v?'градієнт-карта':nc&&o.t===4?'негатив камери':nc&&o.t===8?'кольори камери переставлені':C_N[o.t],{k:'c',i});});
   if(tgt.pt.on)chip(PT_K[tgt.pt.k|0],{k:'m',i:0});
+  if(tgt.cmp&&tgt.cmp.on)chip('композиція',{k:'x',i:0});
+  // композиція вручну: заповнення / режим / де й куди
+  const C=tgt.cmp||{},row=(id,items,key)=>{const r=$(id);r.textContent='';items.forEach((lab,v)=>{const b=document.createElement('button');b.className='tg';b.textContent=lab;
+    b.setAttribute('aria-pressed',C.on&&C[key.k]===key.v(v)?'true':'false');b.addEventListener('click',()=>cmpSet(key.k,key.v(v)));r.appendChild(b);});};
+  row('dCmpF',['вимкнено',...FILL_N],{k:'fill',v:v=>v-1});
+  row('dCmpM',MODE_N,{k:'mode',v:v=>v});
+  row('dCmpP',['усюди','де рух','у петлі','поверх'],{k:'__',v:v=>v});
+  [...$('dCmpP').children].forEach((b,v)=>{b.setAttribute('aria-pressed',C.on&&(v<2?(C.mk|0)===v:(C.pos|0)===v-2)?'true':'false');});
+  $('dDl').value=C.dl||4;$('oDl').textContent=(C.dl||4)+' кадри';
   if(document.activeElement!==$('dGen'))$('dGen').value=genTxt(tgt);
 }
-function dbgSet(on){dbg.on=on;try{localStorage.setItem('vymDebug',on?'1':'0');}catch(e){}$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=dbg.cin=dbg.post=true;
-  $('dFrz').setAttribute('aria-pressed','false');['dHw','dStab','dPrism','dVort','dCin','dPost'].forEach(id=>$(id).setAttribute('aria-pressed','true'));}else dbgFill();}
+function cmpSet(k,v){const g=tgt;if(!g.cmp){if(k==='fill'&&v<0)return;g.cmp=Object.assign(randCmp(),{on:0});}const C=g.cmp;
+  if(k==='fill'){if(v<0){C.on=0;}else{C.on=1;C.fill=v;}}
+  else if(k==='__'){C.on=1;if(v<2)C.mk=v;else C.pos=v-2;}
+  else{C.on=1;C[k]=v;}
+  showG();}
+function dbgSet(on){dbg.on=on;try{localStorage.setItem('vymDebug',on?'1':'0');}catch(e){}$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=dbg.cin=dbg.post=dbg.cmp=true;
+  $('dFrz').setAttribute('aria-pressed','false');['dHw','dStab','dPrism','dVort','dCin','dPost','dCmp'].forEach(id=>$(id).setAttribute('aria-pressed','true'));}else dbgFill();}
 $('bDbg').addEventListener('click',()=>{$('dbgSheet').hidden=!$('dbgSheet').hidden;if(!$('dbgSheet').hidden)dbgFill();});
 bindRange('dAmt','oAmt',v=>{dbg.amt=v/100;return v+'%';});
+$('dDl').addEventListener('input',e=>{if(tgt.cmp){tgt.cmp.dl=+e.target.value;$('oDl').textContent=tgt.cmp.dl+' кадри';}});
 const tgl=(id,key)=>$(id).addEventListener('click',()=>{dbg[key]=!dbg[key];$(id).setAttribute('aria-pressed',dbg[key]?'true':'false');});
-tgl('dFrz','frozen');tgl('dHw','hw');tgl('dStab','stab');tgl('dPrism','prism');tgl('dVort','vort');tgl('dCin','cin');tgl('dPost','post');$('dCin').addEventListener('click',()=>showG());
+tgl('dFrz','frozen');tgl('dHw','hw');tgl('dStab','stab');tgl('dPrism','prism');tgl('dVort','vort');tgl('dCin','cin');tgl('dPost','post');tgl('dCmp','cmp');$('dCin').addEventListener('click',()=>showG());
 $('dCopy').addEventListener('click',async()=>{const t=$('dGen');t.value=genTxt(tgt);
   try{await navigator.clipboard.writeText(t.value);toast('Геном скопійовано');}catch(e){t.focus();t.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}toast(ok?'Геном скопійовано':'Текст виділено: скопіюй вручну');}});
 $('dOpen').addEventListener('click',()=>{try{const g=normG(JSON.parse($('dGen').value));chainHTML(g);addr(g);dbg.iso=null;goTo(g);toast('Відкрито: '+addr(g));}catch(e){toast('Не вдалося прочитати геном');}});
@@ -1255,6 +1328,14 @@ const isoM=(k,i)=>!dbg.iso?1:dbg.iso.k===k&&dbg.iso.i===i?dbg.amt:0;
 const isoU=(x,o,i)=>{const m=isoM('u',i);return UV_MID[o.t]?.5+(x-.5)*m:x*m;};
 const isoC=(x,o,i)=>{const m=isoM('c',i);return C_MID[o.t]?.5+(x-.5)*m:x*m;};
 function cinU(u){gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,new Float32Array(cur.c.map((o,i)=>isoC(earC(o),o,i))));gl.uniform1fv(u.uCB,fC('b'));gl.uniform1f(u.uCin,cinOn()?1:0);}
+const cmpOn=()=>!!(cur.cmp&&(cur.cmp.e||0)>.001&&dbg.cmp);
+function cmpU(u,pos){const C=cur.cmp||{},on=cmpOn()&&(C.pos|0)===pos&&(!dbg.iso||dbg.iso.k==='x');
+  const amt=on?(C.e||0)*(dbg.iso?dbg.amt:1):0;
+  if(u.uCpos)gl.uniform1f(u.uCpos,pos?1:(C.pos|0));
+  gl.uniform4f(u.uCm,C.fill|0,C.mode|0,C.mk|0,amt);gl.uniform4f(u.uCx,C.sc||1,C.rot||0,C.ox||0,C.oy||0);gl.uniform1f(u.uCg,3);
+  const d=Math.max(0,Math.min(C.dl||4,ringN-1)),R=ringN?ring[(ringH-1-d+RING*4)%RING]:null,Rn=ringN?ring[(ringH-1+RING)%RING]:null; // затримка не більша за справжню історію
+  gl.activeTexture(gl.TEXTURE5);gl.bindTexture(gl.TEXTURE_2D,R?R.t:camT);gl.uniform1i(u.uPast,5);
+  gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_2D,Rn?Rn.t:camT);gl.uniform1i(u.uNow,6);}
 const fU=k=>new Float32Array(cur.u.map(o=>o[k])),fC=k=>new Float32Array(cur.c.map(o=>o[k]));
 let fpsA=0,fpsN=0,last=performance.now(),acc=0,frames=0,step=0,simT=0;
 function loopStep(){
@@ -1288,7 +1369,7 @@ function loopStep(){
   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,A.t);
   gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,AP.t);
   gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,fldA.t);
-  const u=P_FB.u;gl.uniform1i(u.uFld,4);
+  const u=P_FB.u;gl.uniform1i(u.uFld,4);cmpU(u,0);
   gl.uniform1i(u.uPrev,0);gl.uniform1i(u.uCam,1);gl.uniform1i(u.uAna,2);gl.uniform1i(u.uAnaP,3);
   gl.uniform4fv(u.uXf,xf);gl.uniform2f(u.uRes,rw,rh);gl.uniform2f(u.uAnaRes,A.w,A.h);
   gl.uniform1f(u.uT,simT);gl.uniform1f(u.uFresh,fresh);
@@ -1342,6 +1423,14 @@ function frame(now){
     gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,camT);
     try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);needUp=false;}catch(e){}
   }
+  const needRing=cmpOn()&&(cur.cmp.fill===1||cur.cmp.fill===2);
+  if(!needRing){ringN=0;}
+  else{if(!ring.length){ring=Array.from({length:RING},()=>target(Math.max(16,rw>>1),Math.max(16,rh>>1),false));ringH=0;ringN=0;}
+   // новий кадр камери? (камера 30 к/с, а екран частіше — дублікати дали б нульовий рух)
+   const vt=kind==='demo'?now:kind==='img'?(ringN?lastVT:now):src&&src.currentTime;const fresh=vt!==lastVT;lastVT=vt;
+   if(fresh){const R=ring[ringH];gl.bindFramebuffer(gl.FRAMEBUFFER,R.f);gl.viewport(0,0,R.w,R.h);gl.useProgram(P_CAMCP.p);gl.bindVertexArray(vao);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,camT);gl.uniform1i(P_CAMCP.u.uCam,0);gl.uniform4fv(P_CAMCP.u.uXf,xf);gl.drawArrays(gl.TRIANGLES,0,3);
+    ringH=(ringH+1)%RING;ringN=Math.min(RING,ringN+1);}}
   lerpG(cur,tgt,1-Math.exp(-dt*4/flight));
   for(let k=0;k<6;k++)ctr[k]+=(ctrT[k]-ctr[k])*(1-Math.exp(-dt*(k>=4?1.5:.6))); // центри пливуть плавно, рух — швидше
   for(let k=1;k<3;k++)fs[k]+=(fsT[k]-fs[k])*(1-Math.exp(-dt*(fsT[k]>fs[k]?3:.8))); // поле з'являється швидко, зникає повільніше
@@ -1366,10 +1455,14 @@ function frame(now){
   if(step>1/60)step=0;
   if(!lastA)return;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,rw,rh);
-  gl.useProgram(P_BLIT.p);
-  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,fbA.t);
-  gl.uniform1i(P_BLIT.u.uS,0);
-  gl.drawArrays(gl.TRIANGLES,0,3);
+  {const u=P_DISP.u;gl.useProgram(P_DISP.p);
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,fbA.t);gl.uniform1i(u.uS,0);
+   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,fbB.t);gl.uniform1i(u.uPrev,2);
+   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,camT);gl.uniform1i(u.uCam,1);gl.uniform4fv(u.uXf,xf);
+   gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,fldA.t);gl.uniform1i(u.uFld,4);
+   cmpU(u,1);cinU(u);
+   gl.drawArrays(gl.TRIANGLES,0,3);
+   for(const k of [6,5,4,2])gl.activeTexture(gl.TEXTURE0+k),gl.bindTexture(gl.TEXTURE_2D,null);}
   if(now-lastProbe>200){lastProbe=now;doProbe(fbA,lastA);}
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,null);
