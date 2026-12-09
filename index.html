@@ -119,6 +119,7 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
     <button class="tg" id="dPrism" aria-pressed="true">Нова призма</button>
     <button class="tg" id="dVort" aria-pressed="true">Нові вихори</button>
     <button class="tg" id="dCin" aria-pressed="true">Колір на вхід</button>
+    <button class="tg" id="dPost" aria-pressed="true">Без каламуті</button>
   </div>
   <h3>Налаштування</h3>
   <div class="row"><label for="sT">Поріг</label><input id="sT" type="range" min="10" max="90" value="45"><output id="oT">45%</output></div>
@@ -203,7 +204,7 @@ void main(){vec2 e=2./uAnaRes,q=vUv;
 // петля: попередній кадр -> блоки зсуву -> вибірка -> блоки кольору -> змішування з камерою
 const FS_FB=HEAD+`uniform sampler2D uPrev,uCam,uAna,uAnaP,uFld;uniform vec4 uXf;uniform vec2 uRes,uAnaRes;
 uniform float uT,uFresh,uSplit,uBlur,uMode,uMAmt,uDecay;uniform vec3 uPal;
-uniform float uCon,uSat,uPiv,uLift,uSharp,uBk,uPrism,uSq,uVort,uCin;uniform vec3 uBal;
+uniform float uCon,uSat,uPiv,uLift,uSharp,uBk,uPrism,uSq,uVort,uCin,uPost,uCamM;uniform vec3 uBal;
 uniform float uPoleH[3],uHarm,uWarm,uCPre;
 uniform float uUT[4],uUA[4],uUB[4],uCT[3],uCA[3],uCB[3];
 uniform float uUS[4],uUV[4],uCV[3];uniform vec3 uHw;uniform vec2 uCtr[3];uniform vec3 uFS;
@@ -215,20 +216,29 @@ mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 float L(vec3 c){return dot(c,vec3(.299,.587,.114));}
 vec3 hueRot(vec3 c,float a){const vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 float PL(vec2 q){return L(textureLod(uPrev,q,0.).rgb);}
+vec3 fitG(vec3 x){float l=clamp(L(x),0.,1.);vec3 c=x-L(x);float s=1.;
+  for(int k=0;k<3;k++){if(c[k]>1e-5)s=min(s,(1.-l)/c[k]);else if(c[k]<-1e-5)s=min(s,-l/c[k]);}
+  return l+c*max(s,0.);}
 // блок кольору номер i
 vec3 colB(vec3 x,int i){
   int t=int(uCT[i]+.5);float a=uCA[i],b=uCB[i];
   if(t==1){x=hueRot(x,(a-.5)*.25);}
-  else if(t==2){float n=mix(2.,8.,b);x=mix(x,floor(x*n+.5)/n,a*.6);}
+  // сходинки: нове — округлюється лише яскравість, колір лишається (канали окремо падали на один рівень → сірий)
+  else if(t==2){if(uPost>.5){float l=L(x),n=mix(3.,8.,b);x=fitG(x+(min(1.,floor(l*n+.5)/n)-l)*a*.6);}else{float n=mix(2.,8.,b);x=mix(x,floor(x*n+.5)/n,a*.6);}}
   // градієнт-карта на 3 кольори: тіні, середина й світло отримують свої кольори, а яскравість (форма) лишається
   else if(t==3&&int(uCV[i]+.5)==1){float y=clamp(L(x),0.,1.),k=mix(.3,.7,b);const vec3 PH=vec3(0.,.33,.67);
     vec3 c0=.5+.4*cos(TAU*(uPal.x+PH)),c1=.5+.4*cos(TAU*(uPal.y+PH)),c2=.5+.4*cos(TAU*(uPal.z+PH));
     vec3 m=mix(mix(c0,c1,smoothstep(0.,k,y)),c2,smoothstep(k,1.,y));x+=.2*a*(m-L(m)-x+L(x));}
-  else if(t==3){vec3 m=.5+.5*cos(TAU*(L(x)*mix(.5,2.,b)+uPal));x=mix(x,m,a*.25);}
+  else if(t==3){vec3 m=.5+.5*cos(TAU*(L(x)*mix(.5,2.,b)+uPal));if(uPost>.5)m=fitG(L(x)+(m-L(m))*.7); // нове: карта не ламає яскравість і не кислотить
+    x=mix(x,m,a*.25);}
   else if(t==4){if(uCin<.5)x=mix(x,1.-x,a*.12);} // нове: діє на вхідну камеру (cIn), бо в петлі сходиться до сірого
   else if(t==5){float aa=uCin>.5?max(a,.5):a;x=(x-.5)*(1.+(aa-.5)*.15)+.5;}
-  else if(t==6){float l=L(x);x=mix(x,x*smoothstep(b-.05,b+.05,l)*1.4,a*.25);}
-  else if(t==7){float aa=uCin>.5?max(a,.5):a;x=mix(vec3(L(x)),x,1.+(aa-.5)*.2);}
+  // поріг: нове — два тони (глибока тінь і світло) замість «темне × 0», а межа — від середньої яскравості самої картинки,
+  // тож кадр ділиться приблизно навпіл і не йде весь у чорне; колір зберігається
+  else if(t==6){float l=L(x);if(uPost>.5){float th=clamp(uCamM+(b-.5)*.35,.12,.88),m=smoothstep(th-.06,th+.06,l);x=fitG(x+(mix(.13,.8,m)-l)*a*.1);} // межа від яскравості камери: стабільно, без пульсу
+    else x=mix(x,x*smoothstep(b-.05,b+.05,l)*1.4,a*.25);}
+  else if(t==7){float aa=uCin>.5?max(a,.5):a,k=(aa-.5)*.2;if(uPost>.5&&k>0.){float ch=max(x.r,max(x.g,x.b))-min(x.r,min(x.g,x.b));k*=1.-smoothstep(.3,.5,ch);} // нове: підсилює лише до соковитого, не до неону
+    x=mix(vec3(L(x)),x,1.+k);}
   else if(t==8){if(uCin<.5)x=mix(x,x.gbr,a*.15);}
   return x;
 }
@@ -297,7 +307,7 @@ void main(){
     else if(t==5){vec2 c=uCtr[sr];vec2 d=p-c;float r=length(d);p=c+rot(a*.18*exp(-r*mix(1.,6.,b))*(.4+1.2*FLD(q,sr)))*d;}
     // одна складка: частина кадру відбивається через м'який шов, решта лишається вільною (без калейдоскопа)
     else if(t==6&&vr==1){float an=b*3.14159+.25*sin(uT*.05);vec2 n=vec2(cos(an),sin(an));float h=dot(p-uCtr[sr]*.5,n);
-      float k=smoothstep(.2,.5,a)*mix(.35,1.,FLD(uCtr[sr]*.5/S+.5,sr));p-=2.*n*min(h,0.)*k;} // одна сила для всієї половини — інакше з'являється другий шов
+      float k=smoothstep(.2,.5,a)*mix(.35,1.,FLD(uCtr[sr]*.5/S+.5,sr));if(uPost>.5)k=step(.4,k);p-=2.*n*min(h,0.)*k;} // одна сила для всієї половини — інакше з'являється другий шов // складка або є, або немає: половинна стягувала все до шва
     else if(t==6){float n=2.+floor(b*6.);float seg=TAU/n;
       // центр дзеркала не посередині, а повільно блукає: тоді вихор і наближення (вони крутяться навколо середини)
       // ламають симетрію, і виходить «розплавлене дзеркало», а не рівний калейдоскоп
@@ -305,7 +315,8 @@ void main(){
       vec2 mc=mix(vec2(sin(uT*.043+.7),cos(uT*.031+1.9))*vec2(.22,.15),uCtr[sr],.6);
       vec2 d=p-mc;float fa=abs(mod(atan(d.y,d.x+1e-6),seg)-seg*.5);
       float mk=mix(1.,smoothstep(.15,.5,FLD(q,sr)),.85);
-      p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),smoothstep(.2,.5,a)*mk);} // дзеркало проступає плавно, а не вмикається стрибком
+      float kk=smoothstep(.2,.5,a)*mk;if(uPost>.5)kk=smoothstep(.47,.53,kk); // нове: точка або відбита, або ні — «наполовину» щокроку стягувало все до згину в каламуть
+      p=mix(p,mc+length(d)*vec2(cos(fa),sin(fa)),kk);} // дзеркало проступає плавно, а не вмикається стрибком
     // датамош: де рухаєшся, стару картинку тягне квадратами за рухом; де спокійно — чисто
     else if(t==7&&vr==1){float bs=mix(8.,28.,b);vec2 bn=vec2(bs*asp,bs),bc=(floor(q*bn)+.5)/bn;vec4 fl=texelFetch(uFld,ivec2(clamp(bc,0.,1.)*(uAnaRes-1.)+.5),0); // без змішування кутів сусідніх точок
       float an=fl.a*TAU;p-=vec2(cos(an),sin(an))*a*.012*smoothstep(.08,.45,fl.b);}
@@ -970,7 +981,7 @@ function chainHTML(g){
   return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(micOn&&isDeaf(g)?' · глухий':'')+(g.pt.on?' · '+ptName(g.pt)+(g.pt.w===1?' (від жесту)':'')+', '+PT_B[g.pt.bl]+((g.pt.k|0)===0&&g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
-const dbg={on:false,hw:true,stab:true,prism:true,vort:true,cin:true,iso:null,amt:1,frozen:false}; // тестовий режим
+const dbg={on:false,hw:true,stab:true,prism:true,vort:true,cin:true,post:true,iso:null,amt:1,frozen:false}; // тестовий режим
 let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
 let tgt={ver:1,cl:.5,bk:0,sq:0,u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2,f:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
@@ -1053,16 +1064,16 @@ function dbgFill(){
     b.addEventListener('click',()=>{dbg.iso=iso;dbgFill();});box.appendChild(b);};
   chip('Усе',null);
   imgOf(tgt).forEach(o=>{const i=tgt.u.indexOf(o);chip((o.v&&VAR_NU[o.t]||UV_N[o.t]),{k:'u',i});});
-  tgt.c.forEach((o,i)=>{if(o.t)chip(o.t===3&&o.v?'градієнт-карта':C_N[o.t],{k:'c',i});});
+  const nc=(tgt.ver|0)>=1&&dbg.cin;tgt.c.forEach((o,i)=>{if(o.t)chip(o.t===3&&o.v?'градієнт-карта':nc&&o.t===4?'негатив камери':nc&&o.t===8?'кольори камери переставлені':C_N[o.t],{k:'c',i});});
   if(tgt.pt.on)chip(PT_K[tgt.pt.k|0],{k:'m',i:0});
   if(document.activeElement!==$('dGen'))$('dGen').value=genTxt(tgt);
 }
-function dbgSet(on){dbg.on=on;try{localStorage.setItem('vymDebug',on?'1':'0');}catch(e){}$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=dbg.cin=true;
-  $('dFrz').setAttribute('aria-pressed','false');['dHw','dStab','dPrism','dVort','dCin'].forEach(id=>$(id).setAttribute('aria-pressed','true'));}else dbgFill();}
+function dbgSet(on){dbg.on=on;try{localStorage.setItem('vymDebug',on?'1':'0');}catch(e){}$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=dbg.cin=dbg.post=true;
+  $('dFrz').setAttribute('aria-pressed','false');['dHw','dStab','dPrism','dVort','dCin','dPost'].forEach(id=>$(id).setAttribute('aria-pressed','true'));}else dbgFill();}
 $('bDbg').addEventListener('click',()=>{$('dbgSheet').hidden=!$('dbgSheet').hidden;if(!$('dbgSheet').hidden)dbgFill();});
 bindRange('dAmt','oAmt',v=>{dbg.amt=v/100;return v+'%';});
 const tgl=(id,key)=>$(id).addEventListener('click',()=>{dbg[key]=!dbg[key];$(id).setAttribute('aria-pressed',dbg[key]?'true':'false');});
-tgl('dFrz','frozen');tgl('dHw','hw');tgl('dStab','stab');tgl('dPrism','prism');tgl('dVort','vort');tgl('dCin','cin');$('dCin').addEventListener('click',()=>showG());
+tgl('dFrz','frozen');tgl('dHw','hw');tgl('dStab','stab');tgl('dPrism','prism');tgl('dVort','vort');tgl('dCin','cin');tgl('dPost','post');$('dCin').addEventListener('click',()=>showG());
 $('dCopy').addEventListener('click',async()=>{const t=$('dGen');t.value=genTxt(tgt);
   try{await navigator.clipboard.writeText(t.value);toast('Геном скопійовано');}catch(e){t.focus();t.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}toast(ok?'Геном скопійовано':'Текст виділено: скопіюй вручну');}});
 $('dOpen').addEventListener('click',()=>{try{const g=normG(JSON.parse($('dGen').value));chainHTML(g);addr(g);dbg.iso=null;goTo(g);toast('Відкрито: '+addr(g));}catch(e){toast('Не вдалося прочитати геном');}});
@@ -1287,7 +1298,7 @@ function loopStep(){
   gl.uniform1f(u.uCon,kCon);gl.uniform1f(u.uSat,kSat);gl.uniform1f(u.uPiv,piv);gl.uniform1f(u.uLift,lift);gl.uniform3fv(u.uBal,bal);
   gl.uniform1f(u.uSharp,(stabOn()?.05:.14)*clar*(1-cur.blur)); // сильне підточування щокроку малювало лінії
   gl.uniform1f(u.uBk,stabOn()?.004*(cur.bk||0):0);
-  const nv=cur.ver>=1;gl.uniform1f(u.uPrism,nv&&dbg.prism?1:0);gl.uniform1f(u.uSq,cur.sq?1:0);gl.uniform1f(u.uVort,nv&&dbg.vort?1:0);gl.uniform1f(u.uCin,cinOn()?1:0);
+  const nv=cur.ver>=1;gl.uniform1f(u.uPrism,nv&&dbg.prism?1:0);gl.uniform1f(u.uSq,cur.sq?1:0);gl.uniform1f(u.uVort,nv&&dbg.vort?1:0);gl.uniform1f(u.uCin,cinOn()?1:0);gl.uniform1f(u.uPost,dbg.post&&cur.ver>=1?1:0);gl.uniform1f(u.uCamM,stat?stat.camM:.5);
   {const C=cur.col,H=C.cam?camHue+(C.h-.5)*.16:C.h,ps=SCH[C.sch],k=harmK();
    gl.uniform1fv(u.uPoleH,new Float32Array([0,1,2].map(i=>fr1(H+ps[Math.min(i,ps.length-1)]))));
    gl.uniform1f(u.uHarm,k);gl.uniform1f(u.uWarm,k?C.wc*C.wk:0);}
