@@ -71,9 +71,6 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
 .ov{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:rgba(7,8,10,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:6}
 .card{max-width:380px;width:100%}
 .ov{overflow-y:auto;place-items:safe center}
-.versions{display:flex;gap:4px;width:fit-content;padding:3px;margin-bottom:16px;border:1px solid var(--line);border-radius:24px;background:#101114}
-.versions>*{display:grid;place-items:center;padding:0 18px;min-height:42px;border-radius:20px;font-weight:700;color:var(--ink);text-decoration:none}
-.versions [aria-current]{background:var(--ink);color:#101114}
 .ov h1{font:700 clamp(30px,8.5vw,44px)/1.05 Unbounded,sans-serif;margin:0 0 14px;text-wrap:balance}
 .ov p{color:var(--dim);margin:0 0 22px;font-size:16px}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;height:52px;border-radius:14px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--ink);font:700 16px Manrope,sans-serif;margin-top:10px;cursor:pointer}
@@ -123,11 +120,6 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
 <div class="ov" id="ov">
   <div class="card">
     <h1>Камера інших вимірів</h1>
-    <nav class="versions" aria-label="Версія камери">
-      <span aria-current="page">Контроль</span>
-      <a href="../claude.html">Claude</a>
-      <a href="../codex.html">Codex</a>
-    </nav>
     <p>Картинка крутиться в петлі через кілька простих блоків. Кубик збирає новий ланцюжок, глибина вирішує, скільки свіжої камери потрапляє в петлю.</p>
     <button class="btn pri" id="bCam">Увімкнути камеру</button>
     <label class="btn" for="fIn" tabindex="0">Фото або відео з галереї</label>
