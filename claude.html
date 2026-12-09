@@ -126,6 +126,7 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
     <nav class="versions" aria-label="Версія камери">
       <span aria-current="page">Claude</span>
       <a href="./codex.html">Codex</a>
+      <a href="./codex-classic.html">Перші скіни</a>
     </nav>
     <p>Картинка крутиться в петлі через кілька простих блоків. Кубик збирає новий ланцюжок, глибина вирішує, скільки свіжої камери потрапляє в петлю.</p>
     <button class="btn pri" id="bCam">Увімкнути камеру</button>
@@ -213,8 +214,23 @@ void main(){
   vec2 S=vec2(asp,1.);
   vec2 p=(vUv-.5)*S;
   vec2 e=2./uRes,ea=1.5/uAnaRes;float seam=0.;
+  // Два споріднені почерки. Палітра вже успадковується при стрибку
+  // й плавно переходить при перельоті, тому окремий жереб не потрібен.
+  float facets=smoothstep(.35,.65,uPal.x);
+  mat2 grain=rot((uPal.y-.5)*2.4);
+  vec2 pitch=mix(vec2(.44,1.8),vec2(.96,1.04),facets);
+  // Локальний контраст попередньої петлі на двох масштабах.
+  // Відстані задані часткою висоти, однаковою для обох осей.
+  vec2 uv=vUv;
+  vec2 fine=vec2(.004)/S,wide=fine*4.;
+  float center=PL(uv);
+  vec2 fineDiff=abs(vec2(PL(uv+vec2(fine.x,0.)),PL(uv+vec2(0.,fine.y)))-center);
+  vec2 wideDiff=abs(vec2(PL(uv+vec2(wide.x,0.)),PL(uv+vec2(0.,wide.y)))-center);
+  float detail=smoothstep(.015,.16,max(fineDiff.x,fineDiff.y)-.25*max(wideDiff.x,wideDiff.y));
+  float activity=mix(detail,1.-detail,facets);
   for(int i=0;i<4;i++){
     int t=int(uUT[i]+.5);float a=uUA[i],b=uUB[i];int sr=int(uUS[i]+.5),vr=int(uUV[i]+.5);
+    vec2 before=p;
     vec2 q=p/S+.5;
     // наближення: тягне до місця, яке вибрало відео; світле (контури, рух) пливе швидше, темне майже стоїть
     if(t==1){vec2 c=uCtr[sr]*.7;float f=.15+1.7*FLD(q,sr);p=c+rot((a-.5)*.12*f)*(p-c)*(1.-(b-.5)*.06*f);}
@@ -258,15 +274,24 @@ void main(){
       float sh=smoothstep(.002,.02,length(ga));vec2 dr=mix(vec2(.8,.6),ga/(length(ga)+1e-4),sh);
       p+=dr*sin(FLD(q,sr)*mix(8.,40.,b)-uT*2.)*a*.016*sh;} // на рівному місці брижів немає, щоб не хитало весь кадр
     // вітраж: живі нерівні комірки (повільно пливуть) з темними швами
-    else if(t==9&&vr==1){float N=mix(8.,34.,b);vec2 z=p*N,id=floor(z),s1=vec2(0.);float d1=9.,d2=9.;
+    else if(t==9&&vr==1){float N=mix(8.,34.,b);vec2 z=(grain*p)*pitch*N,id=floor(z),s1=vec2(0.);float d1=9.,d2=9.;
       for(int yy=-1;yy<=1;yy++)for(int xx=-1;xx<=1;xx++){vec2 c=id+vec2(float(xx),float(yy));
         vec2 o2=vec2(hash(c),hash(c+7.31));vec2 sp=c+.5+.3*sin(uT*.15+o2*TAU);float d=length(z-sp);
         if(d<d1){d2=d1;d1=d;s1=sp;}else if(d<d2)d2=d;}
-      vec2 H=s1/N;float k=a*(.35+.65*FLD(H/S+.5,sr));p=mix(p,H,k);seam=max(seam,k*(1.-smoothstep(.02,.09,d2-d1)));}
+      vec2 H=transpose(grain)*(s1/(pitch*N));float k=a*(.35+.65*FLD(H/S+.5,sr));p=mix(p,H,k);seam=max(seam,k*(1.-smoothstep(.02,.09,d2-d1)));}
     // пікселі: великі клітинки там, де поля мало, дрібні — у деталях (три розміри, як у дереві квадратів)
-    else if(t==9){float n0=mix(16.,90.,b);vec2 cc=(floor(p*n0)+.5)/n0;
+    else if(t==9){float n0=mix(16.,90.,b);vec2 z=(grain*p)*pitch;
+      vec2 cc=transpose(grain)*((floor(z*n0)+.5)/(pitch*n0));
       float lv=clamp(FLD(cc/S+.5,sr)*3.-.5,0.,1.999),l0=floor(lv),fr=smoothstep(.35,.65,fract(lv));
-      float na=n0*exp2(l0),nb=na*2.;p=mix(p,mix((floor(p*na)+.5)/na,(floor(p*nb)+.5)/nb,fr),a);} // між розмірами плавний перехід, щоб не смикалось
+      float na=n0*exp2(l0),nb=na*2.;vec2 cell=mix((floor(z*na)+.5)/na,(floor(z*nb)+.5)/nb,fr);
+      p=mix(p,transpose(grain)*(cell/pitch),a);}
+    // Зсуви успадковують напрям і розподіл руху всього виміру.
+    // Складки та комірки зберігають свою цілісну геометрію.
+    if(t>0&&t!=6&&t!=9){
+      vec2 d=grain*(p-before);
+      d.y*=mix(.32,1.,facets);
+      p=before+transpose(grain)*d*mix(.32,1.15,activity);
+    }
   }
   vec2 su=p/S+.5;
   vec2 dir=rot(uT*.3)*vec2(uSplit*.02,0.);
@@ -878,7 +903,12 @@ let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2,f:0},{t:0,a:.5,b:.5,s:0},{t
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
-function showG(){$('addr').textContent=addr(tgt);$('chain').innerHTML=chainHTML(tgt);showPal();}
+function showG(){
+  const skin=tgt.pal[0]<.35?'Волокна':tgt.pal[0]>.65?'Грані':'Волокна й грані';
+  $('addr').textContent=addr(tgt);
+  $('chain').innerHTML=skin+' · '+chainHTML(tgt);
+  showPal();
+}
 // палітра окремим рядком: кружечки кольорів, до яких тягнеться петля, і коротко схема
 function hueRGB(h){const a=h*6.2831853,c=.36,x=Math.cos(a)*c,y=Math.sin(a)*c,g=.55;
   return [g+x*.8164966,g-x*.4082483+y*.7071068,g-x*.4082483-y*.7071068].map(v=>Math.round(Math.max(0,Math.min(1,v))*255));}
