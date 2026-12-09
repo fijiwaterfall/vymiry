@@ -67,6 +67,16 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
 .tg{justify-self:start;height:34px;padding:0 16px;border-radius:17px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--ink);font:700 14px Manrope,sans-serif;cursor:pointer}
 .tg[aria-pressed=true]{background:var(--ink);color:#07080a;border-color:var(--ink)}
 .tg[disabled]{opacity:.35}
+/* тестовий режим (?debug=1 або довге натискання на адресу виміру) */
+.dbg{max-height:calc(100vh - 230px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+.dbg h3{font:700 13px Manrope,sans-serif;color:var(--dim);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.06em}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips .tg{height:36px;padding:0 12px;font-size:13px}
+.dbg textarea{width:100%;height:96px;font:11px/1.35 ui-monospace,Menlo,monospace;background:rgba(0,0,0,.45);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;-webkit-user-select:text;user-select:text}
+.dbg .btns{display:flex;gap:8px;margin-top:8px}
+.fps{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);font:700 12px ui-monospace,Menlo,monospace;color:var(--ink);background:var(--glass);border:1px solid var(--line);border-radius:10px;padding:3px 8px;z-index:3;pointer-events:none}
+.fps[hidden]{display:none}
+.ib[hidden]{display:none}
 .note{color:var(--dim);font-size:13px;margin:8px 0 0}
 .ov{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:rgba(7,8,10,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:6}
 .card{max-width:380px;width:100%}
@@ -96,6 +106,7 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
   </div>
   <button class="ib" id="bReset" aria-label="Очистити петлю"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg></button>
   <button class="ib" id="bSrc" aria-label="Джерело зображення"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+  <button class="ib" id="bDbg" aria-label="Тестовий режим" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></button>
   <button class="ib" id="bSet" aria-label="Налаштування"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
 </div>
 
@@ -106,6 +117,22 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
   <div class="row"><label for="bHP">Точність</label><button class="tg" id="bHP" aria-pressed="true">16 біт</button><output id="oH"></output></div>
   <p class="note">Поріг: якщо впізнаваність падає нижче, програма сама стримує глибину. Переліт: скільки триває перехід між вимірами. Ясність: не дає петлі вицвісти в туман, тримає контраст і колір на рівні камери (0 = вимкнено). Точність: 16 біт зберігають у петлі слабкі сліди й плавні переходи, 8 біт — як було раніше (для порівняння). Тап по картинці ховає керування. Кнопка з круговою стрілкою очищує петлю.</p>
 </div>
+
+<div class="sheet dbg" id="dbgSheet" hidden>
+  <h3>Ізолювати блок</h3>
+  <div class="chips" id="dIso"></div>
+  <div class="row"><label for="dAmt">Сила</label><input id="dAmt" type="range" min="0" max="100" value="100"><output id="oAmt">100%</output></div>
+  <h3>Перемикачі</h3>
+  <div class="chips">
+    <button class="tg" id="dFrz" aria-pressed="false">Заморозити кубик</button>
+    <button class="tg" id="dHw" aria-pressed="true">Почерк</button>
+  </div>
+  <h3>Геном виміру</h3>
+  <textarea id="dGen" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <div class="btns"><button class="tg" id="dCopy">Копіювати</button><button class="tg" id="dOpen">Відкрити вставлений</button></div>
+  <p class="note">Ізоляція показує лише один блок (інші вимикаються, розшарування й розмиття теж). «Сила» крутить лише його. «Заморозити кубик» — кубик більше не міняє вимір. Перемикачі вмикають і вимикають окремі механізми, щоб порівнювати на тому самому вимірі.</p>
+</div>
+<div class="fps" id="fps" hidden>— fps</div>
 
 <div class="bot">
   <div class="row"><label for="sD">Глибина</label><input id="sD" type="range" min="0" max="1000" value="720"><output id="oD">72</output></div>
@@ -177,7 +204,7 @@ uniform float uT,uFresh,uSplit,uBlur,uMode,uMAmt,uDecay;uniform vec3 uPal;
 uniform float uCon,uSat,uPiv,uLift,uSharp;uniform vec3 uBal;
 uniform float uPoleH[3],uHarm,uWarm,uCPre;
 uniform float uUT[4],uUA[4],uUB[4],uCT[3],uCA[3],uCB[3];
-uniform float uUS[4],uUV[4],uCV[3];uniform vec2 uCtr[3];uniform vec3 uFS;
+uniform float uUS[4],uUV[4],uCV[3];uniform vec3 uHw;uniform vec2 uCtr[3];uniform vec3 uFS;
 const float TAU=6.2831853;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
@@ -214,11 +241,11 @@ void main(){
   vec2 S=vec2(asp,1.);
   vec2 p=(vUv-.5)*S;
   vec2 e=2./uRes,ea=1.5/uAnaRes;float seam=0.;
-  // Два споріднені почерки. Палітра вже успадковується при стрибку
-  // й плавно переходить при перельоті, тому окремий жереб не потрібен.
-  float facets=smoothstep(.35,.65,uPal.x);
-  mat2 grain=rot((uPal.y-.5)*2.4);
-  vec2 pitch=mix(vec2(.44,1.8),vec2(.96,1.04),facets);
+  // Почерк виміру (ідея Codex): волокна або грані, які успадковують усі зсуви.
+  // Тепер це окремий ген: uHw = (сила, волокна 0 … грані 1, кут). Сила 0 = почерку немає.
+  float hwS=uHw.x,facets=uHw.y;
+  mat2 grain=rot(uHw.z*hwS); // кут теж проступає плавно
+  vec2 pitch=mix(vec2(1.),mix(vec2(.44,1.8),vec2(.96,1.04),facets),hwS);
   // Локальний контраст попередньої петлі на двох масштабах.
   // Відстані задані часткою висоти, однаковою для обох осей.
   vec2 uv=vUv;
@@ -287,10 +314,10 @@ void main(){
       p=mix(p,transpose(grain)*(cell/pitch),a);}
     // Зсуви успадковують напрям і розподіл руху всього виміру.
     // Складки та комірки зберігають свою цілісну геометрію.
-    if(t>0&&t!=6&&t!=9){
+    if(t>0&&t!=6&&t!=9&&hwS>0.){
       vec2 d=grain*(p-before);
       d.y*=mix(.32,1.,facets);
-      p=before+transpose(grain)*d*mix(.32,1.15,activity);
+      p=mix(p,before+transpose(grain)*d*mix(.32,1.15,activity),hwS);
     }
   }
   vec2 su=p/S+.5;
@@ -682,6 +709,10 @@ const SCH_N=['протилежні','сусідні','трійка','один к
 const SCH=[[0,.5],[-1/12,0,1/12],[0,1/3,2/3],[0]];
 const fr1=x=>x-Math.floor(x);
 let camHue=.08; // найпомітніший відтінок камери (оновлюється в замірі)
+// ген «почерк»: on (є чи ні), k (0 волокна … 1 грані), ang (кут), st (сила). Без гена (старі виміри) — як раніше, з палітри
+const randHw=()=>({on:R()<.6?1:0,k:R(),ang:(R()-.5)*2.4,st:.35+.65*R()});
+const hwOf=g=>{if(g.hw)return g.hw;const t=Math.max(0,Math.min(1,(g.pal[0]-.35)/.3));return {on:1,k:t*t*(3-2*t),ang:(g.pal[1]-.5)*2.4,st:1};};
+const HW_N=h=>!h.on?'':h.k<.35?'Волокна':h.k>.65?'Грані':'Волокна й грані';
 const randCol=()=>({sch:ri(4),cam:R()<.67?1:0,h:R(),k:R()<.15?0:.1+.9*R()*R(),wc:R()<.7?1:-1,wk:.3+.7*R()});
 // ген «вуха»: кожен блок може слухати одну смугу звуку (s: 0 нічого, 1 бас, 2 середина, 3 верхи)
 const BAND_N=['','бас','середина','верхи'];
@@ -804,7 +835,7 @@ function randG0(){
   if(i5>i6&&i6>=0&&R()<.8){const t=c[i5];c[i5]=c[i6];c[i6]=t;}
   const g={u:[],c,
     split:R()*R(),blur:R()*R()*R(),mode:ri(7),mAmt:.4+R()*.6,decay:R()*R(),pal:[R(),R(),R()],
-    pt:randPt(R()<.25),col:randCol(), // нова матерія тепер приблизно в кожному четвертому вимірі
+    pt:randPt(R()<.25),col:randCol(),hw:randHw(), // нова матерія тепер приблизно в кожному четвертому вимірі
     raw:R()<1/8?1:0, // зрідка вимір дозволяє сирий будівельник у кінці
     mf:R()            // як сильно сильний рух сам домішує камеру
   };
@@ -824,6 +855,7 @@ function jump(g,j){
     o.a=w(o.a);o.b=w(o.b);}
   if(R()<pt*.3)n.raw=R()<1/8?1:0;
   n.mf=w(n.mf);
+  {const h=Object.assign({},hwOf(n));if(R()<pt*.4)h.on=h.on?0:1;h.k=w(h.k);h.ang+=gauss()*s*.6;h.st=Math.max(.2,w(h.st));n.hw=h;} // почерк: малий стрибок підкручує, від середнього може з'явитись чи зникнути
   if(!n.wk)n.wk=randWk();
   n.wk={th:Math.min(.4,Math.max(.05,w(n.wk.th))),ta:Math.min(.8,Math.max(.15,n.wk.ta*Math.exp(gauss()*s))),tr:Math.min(7,Math.max(1,n.wk.tr*Math.exp(gauss()*s)))};
   n.c.forEach(o=>{if(R()<pt){const t0=o.t;o.t=R()<.6?pC():0;if(o.t!==t0)o.v=null;}if(j>=.3&&R()<pt*.4)o.v=null;o.a=w(o.a);o.b=w(o.b);});
@@ -868,6 +900,8 @@ function lerpG(c,t,f){
   c.u.forEach((o,i)=>{swap(o,t.u[i],UV_MID);o.a=l(o.a,t.u[i].a);o.b=l(o.b,t.u[i].b);});
   c.c.forEach((o,i)=>{swap(o,t.c[i],C_MID);o.a=l(o.a,t.c[i].a);o.b=l(o.b,t.c[i].b);});
   c.mode=t.mode;c.mAmt=l(c.mAmt,t.mAmt);c.split=l(c.split,t.split);c.blur=l(c.blur,t.blur);c.decay=l(c.decay,t.decay);
+  if(!t.hw)c.hw=null; // старий вимір: почерк щокадру з палітри, як раніше
+  else{const T=t.hw,C=c.hw||hwOf(c),e0=C.e==null?C.on*C.st:C.e;c.hw={on:T.on,k:l(C.k,T.k),ang:l(C.ang,T.ang),st:T.st,e:l(e0,T.on*T.st)};} // почерк проступає й згасає плавно
   c.raw=t.raw|0;c.wk=t.wk?Object.assign({},t.wk):null;c.mf=l(c.mf==null?.5:c.mf,t.mf==null?.5:t.mf);
   c.pal=c.pal.map((v,i)=>l(v,t.pal[i]));
   const C=c.col,T=t.col;
@@ -898,15 +932,17 @@ function chainHTML(g){
   return parts.join(' → ')+' <em>⟲ '+M_N[g.mode]+(micOn&&isDeaf(g)?' · глухий':'')+(g.pt.on?' · '+ptName(g.pt)+(g.pt.w===1?' (від жесту)':'')+', '+PT_B[g.pt.bl]+((g.pt.k|0)===0&&g.pt.wh?', по контурах':''):'')+'</em>';
 }
 
+const dbg={on:false,hw:true,iso:null,amt:1,frozen:false}; // тестовий режим
 let micOn=false; // слухає мікрофон (потрібно вже тут, для рядка виміру)
 let tgt={u:[{t:4,a:.6,b:.25,s:1},{t:1,a:.62,b:.7,s:2,f:0},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],
   c:[{t:1,a:.7,b:.5,s:3},{t:0,a:.5,b:.5,s:0},{t:0,a:.5,b:.5,s:0}],split:.25,blur:.15,mode:1,mAmt:.8,decay:.25,pal:[0,.33,.67],raw:0,mf:.5,
   pt:{on:0,d:.5,shape:0,fx:2,amt:.6,bl:0,wh:0,st:.5},col:{sch:0,cam:1,h:.5,k:.35,wc:1,wk:.6}};
 let cur=clone(tgt);const hist=[];
 function showG(){
-  const skin=tgt.pal[0]<.35?'Волокна':tgt.pal[0]>.65?'Грані':'Волокна й грані';
+  const skin=HW_N(hwOf(tgt));
   $('addr').textContent=addr(tgt);
-  $('chain').innerHTML=skin+' · '+chainHTML(tgt);
+  $('chain').innerHTML=(skin?skin+' · ':'')+chainHTML(tgt);
+  if(dbg.on)dbgFill();
   showPal();
 }
 // палітра окремим рядком: кружечки кольорів, до яких тягнеться петля, і коротко схема
@@ -924,11 +960,20 @@ function showPal(){
   for(const [r,g,b] of cols){const i=document.createElement('i');i.style.background=`rgb(${r},${g},${b})`;el.appendChild(i);}
   const s=document.createElement('span');s.textContent=txt;el.appendChild(s);
 }
-window.__g=g=>{if(g){g.pt=Object.assign(randPt(false),{k:0,f:0,ang:.25},g.pt||{});g.col=Object.assign(randCol(),g.col||{});if(g.mf==null)g.mf=.5;if(g.raw==null)g.raw=0;
+function normG(g){
+  const ci=(v,a,b,d)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
+  if(!Array.isArray(g.u)||!Array.isArray(g.c)||!Array.isArray(g.pal)||g.pal.length<3)throw new Error('геном без блоків');
+  g.u.forEach(o=>{o.t=ci(o.t,0,9,0);});g.c.forEach(o=>{o.t=ci(o.t,0,8,0);});g.mode=ci(g.mode,0,6,1);
+  if(g.col){g.col.sch=ci(g.col.sch,0,3,0);g.col.cam=g.col.cam?1:0;}
+  if(g.pt){g.pt.k=ci(g.pt.k,0,3,0);g.pt.shape=ci(g.pt.shape,0,3,0);g.pt.fx=ci(g.pt.fx,0,2,0);g.pt.bl=ci(g.pt.bl,0,2,0);g.pt.f=ci(g.pt.f,0,2,0);}
+  g.pt=Object.assign(randPt(false),{k:0,f:0,ang:.25},g.pt||{});g.col=Object.assign(randCol(),g.col||{});if(g.mf==null)g.mf=.5;if(g.raw==null)g.raw=0;
   g.u=g.u.slice(0,4);g.c=g.c.slice(0,3);while(g.u.length<4)g.u.push({t:0,a:.5,b:.5,s:0});while(g.c.length<3)g.c.push({t:0,a:.5,b:.5,s:0});
   g.u.forEach(o=>{o.f=[0,1,2].includes(o.f)?o.f:0;o.w=[1,-1].includes(o.w)?o.w:0;});{const W=Object.assign({th:.25,ta:.3,tr:3},g.wk||{}),c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,+v)):d;
   g.wk={th:c(W.th,.05,.4,.25),ta:c(W.ta,.15,.8,.3),tr:c(W.tr,1,7,3)};g.pt.w=+g.pt.w===1?1:0;}
-  const df=isDeaf(g);g.u.concat(g.c).forEach(o=>{if(!o.t)o.s=0;});tidy(g);if(!df)fillBands(g);tgt=clone(g);cur=clone(g);showG();}return clone(tgt);}; // для перевірки з консолі
+  if(g.hw){const h=g.hw,c=(v,a,b,d)=>Number.isFinite(+v)?Math.min(b,Math.max(a,+v)):d;g.hw={on:+h.on===1?1:0,k:c(h.k,0,1,.5),ang:c(h.ang,-3.2,3.2,0),st:c(h.st,0,1,.7)};}
+  const df=isDeaf(g);g.u.concat(g.c).forEach(o=>{if(!o.t)o.s=0;});tidy(g);if(!df)fillBands(g);return g;}
+window.__g=g=>{if(g){tgt=normG(g);cur=clone(tgt);showG();}return clone(tgt);}; // для перевірки з консолі
+tgt=normG(tgt);cur=clone(tgt); // стартовий вимір із усіма полями, щоб копія давала ту саму адресу
 showG();
 
 /* ---------- керування ---------- */
@@ -947,19 +992,45 @@ bindRange('sC','oC',v=>{clar=v/100;return v;});
  b.addEventListener('click',()=>setHP(!hp));setHP(hp);}
 function goTo(g){
   hist.push(clone(tgt));if(hist.length>80)hist.shift();
-  tgt=g;$('bBack').disabled=false;showG();
+  tgt=normG(g);$('bBack').disabled=false;showG(); // повна форма геному: копія → вставка дає ту саму адресу
   $('bDice').classList.toggle('spin');
 }
 // тимчасово для тесту: довге натискання на кубик вмикає точки (або перекидає їхні налаштування)
 let lpT=0,lpDone=false;
 $('bDice').addEventListener('pointerdown',()=>{lpDone=false;clearTimeout(lpT);
-  lpT=setTimeout(()=>{lpDone=true;const g=clone(tgt);g.pt=randPt(true);goTo(g);},550);});
+  lpT=setTimeout(()=>{if(dbg.frozen)return;lpDone=true;const g=clone(tgt);g.pt=randPt(true);goTo(g);},550);});
 ['pointerup','pointerleave','pointercancel'].forEach(e=>$('bDice').addEventListener(e,()=>clearTimeout(lpT)));
 $('bDice').addEventListener('contextmenu',e=>e.preventDefault());
-$('bDice').addEventListener('click',()=>{if(lpDone){lpDone=false;return;}goTo(jump(tgt,J));});
-$('bBack').addEventListener('click',()=>{if(hist.length){tgt=hist.pop();showG();}$('bBack').disabled=!hist.length;});
-$('bSet').addEventListener('click',()=>{$('sheet').hidden=!$('sheet').hidden;});
-cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden){$('sheet').hidden=true;return;}document.body.classList.toggle('clean');}});
+$('bDice').addEventListener('click',()=>{if(lpDone){lpDone=false;return;}if(dbg.frozen){toast('Кубик заморожено');return;}dbg.iso=null;goTo(jump(tgt,J));});
+$('bBack').addEventListener('click',()=>{if(hist.length){dbg.iso=null;tgt=hist.pop();showG();}$('bBack').disabled=!hist.length;});
+$('bSet').addEventListener('click',()=>{$('sheet').hidden=!$('sheet').hidden;$('dbgSheet').hidden=true;});
+
+/* ---------- тестовий режим: ?debug=1 в адресі або довге натискання на назву виміру ---------- */
+const genTxt=g=>JSON.stringify(g); // без округлення, щоб адреса не змінилась
+function dbgFill(){
+  const box=$('dIso');box.textContent='';
+  const chip=(label,iso)=>{const b=document.createElement('button');b.className='tg';b.textContent=label;
+    const on=iso?dbg.iso&&dbg.iso.k===iso.k&&dbg.iso.i===iso.i:!dbg.iso;b.setAttribute('aria-pressed',on?'true':'false');
+    b.addEventListener('click',()=>{dbg.iso=iso;dbgFill();});box.appendChild(b);};
+  chip('Усе',null);
+  imgOf(tgt).forEach(o=>{const i=tgt.u.indexOf(o);chip((o.v&&VAR_NU[o.t]||UV_N[o.t]),{k:'u',i});});
+  tgt.c.forEach((o,i)=>{if(o.t)chip(o.t===3&&o.v?'градієнт-карта':C_N[o.t],{k:'c',i});});
+  if(tgt.pt.on)chip(PT_K[tgt.pt.k|0],{k:'m',i:0});
+  if(document.activeElement!==$('dGen'))$('dGen').value=genTxt(tgt);
+}
+function dbgSet(on){dbg.on=on;$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=true;
+  $('dFrz').setAttribute('aria-pressed','false');$('dHw').setAttribute('aria-pressed','true');}else dbgFill();}
+$('bDbg').addEventListener('click',()=>{$('dbgSheet').hidden=!$('dbgSheet').hidden;$('sheet').hidden=true;if(!$('dbgSheet').hidden)dbgFill();});
+bindRange('dAmt','oAmt',v=>{dbg.amt=v/100;return v+'%';});
+const tgl=(id,key)=>$(id).addEventListener('click',()=>{dbg[key]=!dbg[key];$(id).setAttribute('aria-pressed',dbg[key]?'true':'false');});
+tgl('dFrz','frozen');tgl('dHw','hw');
+$('dCopy').addEventListener('click',async()=>{const t=$('dGen');t.value=genTxt(tgt);
+  try{await navigator.clipboard.writeText(t.value);toast('Геном скопійовано');}catch(e){t.focus();t.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}toast(ok?'Геном скопійовано':'Текст виділено: скопіюй вручну');}});
+$('dOpen').addEventListener('click',()=>{try{const g=normG(JSON.parse($('dGen').value));chainHTML(g);addr(g);dbg.iso=null;goTo(g);toast('Відкрито: '+addr(g));}catch(e){toast('Не вдалося прочитати геном');}});
+{let lp=0;const a=$('addr');a.addEventListener('pointerdown',()=>{clearTimeout(lp);lp=setTimeout(()=>{dbgSet(!dbg.on);toast(dbg.on?'Тестовий режим':'Тестовий режим вимкнено');},700);});
+ ['pointerup','pointerleave','pointercancel'].forEach(e=>a.addEventListener(e,()=>clearTimeout(lp)));}
+if(/[?&]debug=1/.test(location.search))dbgSet(true);
+cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('sheet').hidden||!$('dbgSheet').hidden){$('sheet').hidden=true;$('dbgSheet').hidden=true;return;}document.body.classList.toggle('clean');}});
 
 /* ---------- звук: мікрофон → три смуги (бас, середина, верхи) ---------- */
 const MIC_OPT={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
@@ -1128,8 +1199,12 @@ function stampMatter(P,K,k,cols,rows,cell){
   gl.bindVertexArray(vaoPt);gl.drawArrays(K===2?gl.TRIANGLES:gl.POINTS,0,n);gl.bindVertexArray(vao);
   gl.blendEquation(gl.FUNC_ADD);gl.disable(gl.BLEND);
 }
+// ізоляція в тестовому режимі: обраний блок з силою dbg.amt, решта вимкнені (для «середніх» блоків нуль — це .5)
+const isoM=(k,i)=>!dbg.iso?1:dbg.iso.k===k&&dbg.iso.i===i?dbg.amt:0;
+const isoU=(x,o,i)=>{const m=isoM('u',i);return UV_MID[o.t]?.5+(x-.5)*m:x*m;};
+const isoC=(x,o,i)=>{const m=isoM('c',i);return C_MID[o.t]?.5+(x-.5)*m:x*m;};
 const fU=k=>new Float32Array(cur.u.map(o=>o[k])),fC=k=>new Float32Array(cur.c.map(o=>o[k]));
-let last=performance.now(),acc=0,frames=0,step=0,simT=0;
+let fpsA=0,fpsN=0,last=performance.now(),acc=0,frames=0,step=0,simT=0;
 function loopStep(){
   // 1. аналіз камери (по черзі в два буфери, щоб бачити рух)
   const A=anaA,AP=anaB;anaA=AP;anaB=A; // A — новий кадр, AP — попередній
@@ -1149,7 +1224,7 @@ function loopStep(){
   // 2. петля
   let fresh=.008+(1-.008)*Math.pow(1-depth,3);
   // сильний рух (вихор, хвиля, збій) сам трохи домішує камеру, щоб не вимити картинку; наскільки — ген mf
-  {let sm=0;cur.u.forEach((o,i)=>{if(STRONG_U[o.t])sm=Math.max(sm,earU(o)*wkMul[i]);});
+  {let sm=0;cur.u.forEach((o,i)=>{if(STRONG_U[o.t])sm=Math.max(sm,earU(o)*wkMul[i]*isoM('u',i));});
    fresh=Math.max(fresh,sm*(.015+.04*(cur.mf==null?.5:cur.mf)));}
   fresh=Math.max(fresh,guard);
   if(resetN>0){fresh=1;resetN--;}
@@ -1164,19 +1239,20 @@ function loopStep(){
   gl.uniform1i(u.uPrev,0);gl.uniform1i(u.uCam,1);gl.uniform1i(u.uAna,2);gl.uniform1i(u.uAnaP,3);
   gl.uniform4fv(u.uXf,xf);gl.uniform2f(u.uRes,rw,rh);gl.uniform2f(u.uAnaRes,A.w,A.h);
   gl.uniform1f(u.uT,simT);gl.uniform1f(u.uFresh,fresh);
-  gl.uniform1f(u.uSplit,cur.split);gl.uniform1f(u.uBlur,cur.blur);gl.uniform1f(u.uMode,cur.mode);
+  gl.uniform1f(u.uSplit,dbg.iso?0:cur.split);gl.uniform1f(u.uBlur,dbg.iso?0:cur.blur);gl.uniform1f(u.uMode,cur.mode);
   gl.uniform1f(u.uMAmt,cur.mAmt);gl.uniform1f(u.uDecay,cur.decay);gl.uniform3fv(u.uPal,cur.pal);
+  {const h=cur.hw||hwOf(cur),e=h.e==null?h.on*h.st:h.e;gl.uniform3f(u.uHw,dbg.hw?e:0,h.k,h.ang);}
   gl.uniform1f(u.uCon,kCon);gl.uniform1f(u.uSat,kSat);gl.uniform1f(u.uPiv,piv);gl.uniform1f(u.uLift,lift);gl.uniform3fv(u.uBal,bal);
   gl.uniform1f(u.uSharp,.14*clar*(1-cur.blur));
   {const C=cur.col,H=C.cam?camHue+(C.h-.5)*.16:C.h,ps=SCH[C.sch],k=harmK();
    gl.uniform1fv(u.uPoleH,new Float32Array([0,1,2].map(i=>fr1(H+ps[Math.min(i,ps.length-1)]))));
    gl.uniform1f(u.uHarm,k);gl.uniform1f(u.uWarm,k?C.wc*C.wk:0);}
-  gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,new Float32Array(cur.u.map((o,i)=>wkU(earU(o),o,i))));gl.uniform1fv(u.uUB,new Float32Array(cur.u.map((o,i)=>o.t===1?wkU(earUB(o),o,i):earUB(o))));
+  gl.uniform1fv(u.uUT,fU('t'));gl.uniform1fv(u.uUA,new Float32Array(cur.u.map((o,i)=>isoU(wkU(earU(o),o,i),o,i))));gl.uniform1fv(u.uUB,new Float32Array(cur.u.map((o,i)=>o.t===1?isoU(wkU(earUB(o),o,i),o,i):earUB(o))));
   gl.uniform1f(u.uCPre,cPre(cur));
   gl.uniform1fv(u.uUS,new Float32Array(cur.u.map(o=>o.f|0)));gl.uniform1fv(u.uUV,new Float32Array(cur.u.map(o=>o.v|0)));gl.uniform1fv(u.uCV,new Float32Array(cur.c.map(o=>o.v|0)));gl.uniform2fv(u.uCtr,ctr);gl.uniform3fv(u.uFS,fs);
-  gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,new Float32Array(cur.c.map(earC)));gl.uniform1fv(u.uCB,fC('b'));
+  gl.uniform1fv(u.uCT,fC('t'));gl.uniform1fv(u.uCA,new Float32Array(cur.c.map((o,i)=>isoC(earC(o),o,i))));gl.uniform1fv(u.uCB,fC('b'));
   gl.drawArrays(gl.TRIANGLES,0,3);
-  if(ptMix>.01)stampPoints(Math.max(fresh,guard));
+  if(ptMix>.01&&(!dbg.iso||dbg.iso.k==='m'))stampPoints(Math.max(fresh,guard));
   for(let i=3;i>=0;i--){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,null);}
   const t=fbA;fbA=fbB;fbB=t; // fbA — свіжий результат
   return A;
@@ -1185,7 +1261,7 @@ let lastA=null,ptMix=0;
 // вдруковує точки в щойно порахований кадр петлі (fbB); колір бере з попереднього кадру (fbA на блоці 0)
 function stampPoints(fresh){
   const P=cur.pt,cols=ptCols(P),rows=Math.max(1,Math.round(cols*rh/rw)),cell=rw/cols,K=P.k|0;
-  const k=Math.min(1,ptMix)*ptWk*mix(.12,.55,P.st)*(P.bl===1?.12:1)*Math.max(0,1-fresh*2);
+  const k=(dbg.iso?dbg.amt:1)*Math.min(1,ptMix)*ptWk*mix(.12,.55,P.st)*(P.bl===1?.12:1)*Math.max(0,1-fresh*2);
   if(k<.005)return;
   if(K){stampMatter(P,K,k,cols,rows,cell);return;}
   gl.useProgram(P_PT.p);const u=P_PT.u;
@@ -1243,6 +1319,7 @@ function frame(now){
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,null);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,null);
   acc+=dt;frames++;
+  if(dbg.on){const w=performance.now();if(!fpsA)fpsA=w;fpsN++;if(w-fpsA>500){$('fps').textContent=Math.round(fpsN*1000/(w-fpsA))+' fps · '+Math.round(qual*100)+'%';fpsA=w;fpsN=0;}} // справжній час, без обрізання dt
   if(frames>=40){const avg=acc/frames;
     if(avg>.04&&qual>.45)qual*=.85;else if(avg<.02&&qual<1)qual=Math.min(1,qual*1.05);
     acc=0;frames=0;}
