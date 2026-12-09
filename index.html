@@ -26,7 +26,7 @@ html,body{margin:0;height:100%;background:#07080a;color:var(--ink);font:15px/1.4
 .top{top:0;padding:calc(env(safe-area-inset-top) + 12px) 16px 22px;display:flex;gap:10px;align-items:flex-start;background:linear-gradient(rgba(0,0,0,.55),transparent)}
 .clean .top,.clean .bot,.clean .sheet{opacity:0;pointer-events:none}
 .addr{flex:1}
-#addr{font:700 15px/1.2 Unbounded,sans-serif;letter-spacing:.02em;white-space:nowrap}
+#addr{font:700 15px/1.2 Unbounded,sans-serif;letter-spacing:.02em;white-space:nowrap;display:inline-block;padding:6px 8px 6px 0;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:none}
 .chain{margin-top:6px;font-size:13px;line-height:1.35;color:var(--ink);max-width:300px}
 .chain em{font-style:normal;color:var(--acc)}
 .pal{margin-top:5px;display:flex;align-items:flex-start;gap:5px;font-size:13px;line-height:1.3;color:var(--acc)}
@@ -1036,7 +1036,7 @@ function dbgFill(){
   if(tgt.pt.on)chip(PT_K[tgt.pt.k|0],{k:'m',i:0});
   if(document.activeElement!==$('dGen'))$('dGen').value=genTxt(tgt);
 }
-function dbgSet(on){dbg.on=on;$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=true;
+function dbgSet(on){dbg.on=on;try{localStorage.setItem('vymDebug',on?'1':'0');}catch(e){}$('bDbg').hidden=!on;$('fps').hidden=!on;if(!on){$('dbgSheet').hidden=true;dbg.iso=null;dbg.frozen=false;dbg.hw=dbg.stab=dbg.prism=dbg.vort=true;
   $('dFrz').setAttribute('aria-pressed','false');['dHw','dStab','dPrism','dVort'].forEach(id=>$(id).setAttribute('aria-pressed','true'));}else dbgFill();}
 $('bDbg').addEventListener('click',()=>{$('dbgSheet').hidden=!$('dbgSheet').hidden;if(!$('dbgSheet').hidden)dbgFill();});
 bindRange('dAmt','oAmt',v=>{dbg.amt=v/100;return v+'%';});
@@ -1045,9 +1045,10 @@ tgl('dFrz','frozen');tgl('dHw','hw');tgl('dStab','stab');tgl('dPrism','prism');t
 $('dCopy').addEventListener('click',async()=>{const t=$('dGen');t.value=genTxt(tgt);
   try{await navigator.clipboard.writeText(t.value);toast('Геном скопійовано');}catch(e){t.focus();t.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){}toast(ok?'Геном скопійовано':'Текст виділено: скопіюй вручну');}});
 $('dOpen').addEventListener('click',()=>{try{const g=normG(JSON.parse($('dGen').value));chainHTML(g);addr(g);dbg.iso=null;goTo(g);toast('Відкрито: '+addr(g));}catch(e){toast('Не вдалося прочитати геном');}});
-{let lp=0;const a=$('addr');a.addEventListener('pointerdown',()=>{clearTimeout(lp);lp=setTimeout(()=>{dbgSet(!dbg.on);toast(dbg.on?'Тестовий режим':'Тестовий режим вимкнено');},700);});
+{let lp=0;const a=$('addr');a.addEventListener('contextmenu',e=>e.preventDefault());a.addEventListener('pointerdown',()=>{clearTimeout(lp);lp=setTimeout(()=>{dbgSet(!dbg.on);toast(dbg.on?'Тестовий режим':'Тестовий режим вимкнено');},700);});
  ['pointerup','pointerleave','pointercancel'].forEach(e=>a.addEventListener(e,()=>clearTimeout(lp)));}
-if(/[?&]debug=1/.test(location.search))dbgSet(true);
+{let keep=false;try{keep=localStorage.getItem('vymDebug')==='1';}catch(e){} // тестовий режим запам'ятовується на цьому пристрої
+ if(/[?&]debug=1/.test(location.search)||keep)dbgSet(true);}
 cv.addEventListener('click',()=>{if($('ov').hidden){if(!$('dbgSheet').hidden){$('dbgSheet').hidden=true;return;}document.body.classList.toggle('clean');}});
 
 /* ---------- звук: мікрофон → три смуги (бас, середина, верхи) ---------- */
