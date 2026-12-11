@@ -180,8 +180,8 @@ input:focus-visible,button:focus-visible,label.btn:focus-visible{outline:2px sol
 <div class="ov" id="libOv" hidden>
   <div class="card">
     <h1>Бібліотека</h1>
-    <p>Фото й відео, з яких виміри беруть матерію. Кубик сам вирішує, чи пускає вимір матерію, яку саме і через які «пори». Бібліотека живе в цьому телефоні.</p>
-    <label class="btn pri" for="libIn" tabindex="0">Додати фото чи відео</label>
+    <p>Фото, відео й гіфки, з яких виміри беруть матерію. Кубик сам вирішує, чи пускає вимір матерію, яку саме і через які «пори». Бібліотека живе в цьому телефоні.</p>
+    <label class="btn pri" for="libIn" tabindex="0">Додати фото, відео чи гіфку</label>
     <input id="libIn" type="file" accept="image/*,video/*" multiple style="display:none">
     <div class="libGrid" id="libGrid"></div>
     <button class="btn" id="libClose">Готово</button>
@@ -791,6 +791,70 @@ $('fIn').addEventListener('change',e=>{
 $('bFlip').addEventListener('click',()=>{facing=facing==='user'?'environment':'user';startCam();});
 $('bSrc').addEventListener('click',()=>{err('');$('ov').hidden=false;});
 
+/* ---------- гіфки: власний розпаковувач (Safari віддає з анімованої гіфки лише перший кадр) ----------
+   Розбираємо файл на кадри (індекси кольорів + палітра + місце + як прибрати попередній), а програємо по часу,
+   складаючи кадр на полотні. Пам'ять: на кадр лише ширина×висота байтів. */
+function gifParse(buf,maxFrames=300){
+  const d=new Uint8Array(buf);let i=0;const u16=()=>{const v=d[i]|d[i+1]<<8;i+=2;return v;};
+  if(String.fromCharCode(d[0],d[1],d[2])!=='GIF')throw new Error('не гіфка');i=6;
+  const W=u16(),H=u16(),pk=d[i++];i+=2;let gct=null;if(!W||!H||W*H>4e6)throw new Error('завелика гіфка');let budget=6e7; // не більше ~60 МБ кадрів
+  if(pk&0x80){const n=3*(1<<((pk&7)+1));gct=d.subarray(i,i+n);i+=n;}
+  const frames=[];let gce={disp:0,delay:10,tr:-1};
+  const subBlocks=()=>{const parts=[];let len=0;while(i<d.length){const n=d[i++];if(!n)break;parts.push(d.subarray(i,i+n));len+=n;i+=n;}
+    const out=new Uint8Array(len);let o=0;for(const p of parts){out.set(p,o);o+=p.length;}return out;};
+  while(i<d.length&&frames.length<maxFrames){const b=d[i++];
+    if(b===0x3B)break;
+    if(b===0x21){const lab=d[i++];
+      if(lab===0xF9){i++;const f=d[i++];gce={disp:(f>>2)&7,delay:d[i]|d[i+1]<<8,tr:f&1?d[i+2]:-1};i+=3;i++;}
+      else{subBlocks();if(lab===0x01)gce={disp:0,delay:10,tr:-1};}continue;}
+    if(b!==0x2C)break;
+    const x=u16(),y=u16(),w=u16(),h=u16(),ip=d[i++];let ct=gct;
+    if(ip&0x80){const n=3*(1<<((ip&7)+1));ct=d.subarray(i,i+n);i+=n;}
+    const mcs=d[i++];if(mcs<2||mcs>8)break;const data=subBlocks();budget-=w*h;if(budget<0)break;const px=gifLZW(data,mcs,w*h);
+    let idx=px;if(ip&0x40){idx=new Uint8Array(w*h);let r=0;for(const [st,stp] of [[0,8],[4,8],[2,4],[1,2]])for(let yy=st;yy<h;yy+=stp){idx.set(px.subarray(r*w,r*w+w),yy*w);r++;}}
+    frames.push({x,y,w,h,idx,ct,disp:gce.disp,tr:gce.tr,delay:Math.max(2,gce.delay||10)*10});gce={disp:0,delay:10,tr:-1};}
+  if(!frames.length)throw new Error('порожня гіфка');
+  return {W,H,frames};
+}
+function gifLZW(data,mcs,npix){
+  const out=new Uint8Array(npix),clear=1<<mcs,eoi=clear+1,pre=new Int16Array(4096),suf=new Uint8Array(4096),stk=new Uint8Array(4097);
+  let size=mcs+1,mask=(1<<size)-1,avail=clear+2,old=-1,first=0,bits=0,datum=0,p=0,o=0;
+  for(let k=0;k<clear;k++){pre[k]=-1;suf[k]=k;}
+  while(o<npix){
+    while(bits<size){if(p>=data.length)return out;datum|=data[p++]<<bits;bits+=8;}
+    let code=datum&mask;datum>>=size;bits-=size;
+    if(code===clear){size=mcs+1;mask=(1<<size)-1;avail=clear+2;old=-1;continue;}
+    if(code===eoi)break;
+    if(old===-1){if(code>=clear)break;out[o++]=suf[code];old=code;first=code;continue;}
+    if(code>avail)break; // зіпсований файл: далі не розбираємо
+    const inCode=code;let top=0;
+    if(code===avail){stk[top++]=first;code=old;}
+    while(code>=clear&&top<4096){stk[top++]=suf[code];code=pre[code];}
+    if(code<0||code>=clear)break;
+    first=suf[code];stk[top++]=first;
+    while(top&&o<npix)out[o++]=stk[--top];
+    if(avail<4096){pre[avail]=old;suf[avail]=first;avail++;if((avail&mask)===0&&avail<4096){size++;mask+=avail;}}
+    old=inCode;}
+  return out;
+}
+// програвач: складає кадри на полотні з урахуванням «як прибрати попередній»
+function gifPlayer(g){
+  const cv2=document.createElement('canvas');cv2.width=g.W;cv2.height=g.H;const cx=cv2.getContext('2d');
+  const img=cx.createImageData(g.W,g.H),buf=img.data;let k=-1,saved=null,prev=null,next=0;
+  function draw(f){
+    if(prev){if(prev.disp===2){const x0=Math.min(prev.x,g.W),x1=Math.min(prev.x+prev.w,g.W);for(let yy=0;yy<prev.h&&prev.y+yy<g.H;yy++){const r=(prev.y+yy)*g.W;buf.fill(0,(r+x0)*4,(r+x1)*4);}}
+      else if(prev.disp===3&&saved)buf.set(saved);}
+    saved=f.disp===3?buf.slice():null;
+    const ct=f.ct;if(ct)for(let yy=0;yy<f.h;yy++){const Y=f.y+yy;if(Y>=g.H)break;for(let xx=0;xx<f.w;xx++){const X=f.x+xx;if(X>=g.W)break;
+      const c=f.idx[yy*f.w+xx];if(c===f.tr)continue;const o=(Y*g.W+X)*4,q=c*3;buf[o]=ct[q];buf[o+1]=ct[q+1];buf[o+2]=ct[q+2];buf[o+3]=255;}}
+    cx.putImageData(img,0,0);prev=f;}
+  return {canvas:cv2,w:g.W,h:g.H,
+    step(t){if(k>=0&&(g.frames.length<2||t<next))return false;
+      if(k<0||t-next>1000)next=t; // перший кадр або довга пауза (вкладка спала) — починаємо від «зараз»
+      let n=0;do{k=(k+1)%g.frames.length;if(k===0){prev=null;saved=null;buf.fill(0);}draw(g.frames[k]);next+=g.frames[k].delay;n++;}while(t>=next&&n<g.frames.length);
+      return true;}};
+}
+
 /* ---------- бібліотека матерії: фото й відео в телефоні (IndexedDB) ---------- */
 const LIB={db:null,items:[],mem:{}}; // items: {id,name,type,thumb}; mem — запасне сховище в пам'яті, якщо IndexedDB немає
 const libOpen=()=>new Promise(res=>{try{const r=indexedDB.open('vymiry-lib',2);
@@ -806,20 +870,24 @@ async function libLoad(){
 const libBlob=id=>new Promise(res=>{if(LIB.mem[id])return res(LIB.mem[id]);if(!LIB.db)return res(null);
   try{const r=LIB.db.transaction('data','readonly').objectStore('data').get(id);
     r.onsuccess=()=>res(r.result?r.result.blob:null);r.onerror=()=>res(null);}catch(e){res(null);}});
-function makeThumb(blob,type){return new Promise(res=>{const S=160,cvT=document.createElement('canvas');cvT.width=cvT.height=S;const c2=cvT.getContext('2d');
+async function gifThumb(blob){try{const P=gifPlayer(gifParse(await blob.arrayBuffer(),1));P.step(0);
+  const S=160,c=document.createElement('canvas');c.width=c.height=S;const k=Math.max(S/P.w,S/P.h);c.getContext('2d').drawImage(P.canvas,(S-P.w*k)/2,(S-P.h*k)/2,P.w*k,P.h*k);
+  return c.toDataURL('image/jpeg',.7);}catch(e){return '';}}
+function makeThumb(blob,type){if(type==='gif')return gifThumb(blob);return new Promise(res=>{const S=160,cvT=document.createElement('canvas');cvT.width=cvT.height=S;const c2=cvT.getContext('2d');
   const draw=(el,w,h)=>{const k=Math.max(S/w,S/h);c2.drawImage(el,(S-w*k)/2,(S-h*k)/2,w*k,h*k);try{res(cvT.toDataURL('image/jpeg',.7));}catch(e){res('');}};
   const url=URL.createObjectURL(blob);let v=null,done=false;
   const end=out=>{if(done)return;done=true;URL.revokeObjectURL(url);if(v){v.removeAttribute('src');try{v.load();}catch(e){}}res(out||'');};
   const draw2=(el,w,h)=>{const k=Math.max(S/w,S/h);c2.drawImage(el,(S-w*k)/2,(S-h*k)/2,w*k,h*k);let o='';try{o=cvT.toDataURL('image/jpeg',.7);}catch(e){}end(o);};
-  if(type==='video'){v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=url;
-    v.onloadeddata=()=>{v.currentTime=Math.min(.3,(v.duration||1)/2);};v.onseeked=()=>draw2(v,v.videoWidth,v.videoHeight);v.onerror=()=>end('');}
+  if(type==='video'){v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';v.src=url;
+    // iPhone не вантажить відео, доки не сказати «грай»: граємо одразу, а кадр беремо, щойно він є
+    let shot=false;const take=()=>{if(shot||v.readyState<2||!v.videoWidth)return;shot=true;try{v.pause();}catch(e){}draw2(v,v.videoWidth,v.videoHeight);};
+    v.onloadeddata=v.oncanplay=v.onplaying=v.ontimeupdate=take;v.onerror=()=>end('');v.play().catch(()=>{});}
   else{const im=new Image();im.onload=()=>draw2(im,im.naturalWidth,im.naturalHeight);im.onerror=()=>end('');im.src=url;}
   setTimeout(()=>end(''),6000);});}
 async function libAdd(files){
-  for(const f of files){const type=f.type.startsWith('video')?'video':f.type.startsWith('image')?'image':'';if(!type)continue;
-    if(/gif/i.test(f.type)){toast('Гіфки поки не підтримуються — додай відео');continue;}
+  for(const f of files){const type=/gif/i.test(f.type)||/\.gif$/i.test(f.name||'')?'gif':f.type.startsWith('video')?'video':f.type.startsWith('image')?'image':'';if(!type)continue;
     const id=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-    const name=(f.name||'').replace(/\.[^.]+$/,'').slice(0,22)||(type==='video'?'відео':'фото');
+    const name=(f.name||'').replace(/\.[^.]+$/,'').slice(0,22)||(type==='video'?'відео':type==='gif'?'гіфка':'фото');
     const thumb=await makeThumb(f,type);let saved=false;
     if(LIB.db){try{saved=await new Promise(res=>{const tx=LIB.db.transaction(['meta','data'],'readwrite');
       tx.objectStore('data').put({id,blob:f});tx.objectStore('meta').put({id,name,type,thumb,t:Date.now()});tx.oncomplete=()=>res(true);tx.onerror=tx.onabort=()=>res(false);});}catch(e){}}
@@ -838,7 +906,7 @@ async function libDel(id){
 function libRender(){const g=$('libGrid');g.textContent='';
   for(const it of LIB.items){const f=document.createElement('figure');
     if(it.thumb){const im=document.createElement('img');im.src=it.thumb;im.alt='';f.appendChild(im);}
-    if(it.type==='video'){const b=document.createElement('span');b.className='vb';b.textContent='відео';f.appendChild(b);}
+    if(it.type!=='image'){const b=document.createElement('span');b.className='vb';b.textContent=it.type==='gif'?'гіф':'відео';f.appendChild(b);}
     const cap=document.createElement('figcaption');cap.textContent=it.name;f.appendChild(cap);
     const del=document.createElement('button');del.textContent='×';del.setAttribute('aria-label','Прибрати '+it.name);
     del.addEventListener('click',()=>libDel(it.id));f.appendChild(del);g.appendChild(f);}
@@ -858,27 +926,32 @@ function refUpload(el,w,h){const k=Math.min(1,REF_MAX/Math.max(w,h));refCv.width
   let ok=true;try{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,refCv);gl.generateMipmap(gl.TEXTURE_2D);}catch(e){ok=false;}
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);return ok;}
 async function refLoad(id){
-  if(id===refWant)return;refWant=id;refReady=false;refKind='';refId=null;const tok=++refTok;
+  if(id===refWant)return;refWant=id;refReady=false;refKind='';refId=null;refGif=null;const tok=++refTok;
   const v=$('rvid');try{v.pause();}catch(e){}v.removeAttribute('src');if(refUrl){URL.revokeObjectURL(refUrl);refUrl='';}
   if(!id)return;const it=LIB.items.find(o=>o.id===id);if(!it){if(LIB.ready)return;refWant=undefined;return;} // каталог ще вантажиться — спробуємо в наступному кадрі
   const b=await libBlob(id);if(tok!==refTok)return;if(!b){toast('Не вдалося відкрити матерію');return;}
+  if(it.type==='gif'){try{const P=gifPlayer(gifParse(await b.arrayBuffer()));if(tok!==refTok)return;refGif=P;refW=P.w;refH=P.h;P.step(performance.now());
+      if(refUpload(P.canvas,refW,refH)){refKind='gif';refId=id;refReady=true;}}catch(e){toast('Цю гіфку не вдалося розібрати');}return;}
   refUrl=URL.createObjectURL(b);
-  if(it.type==='video'){v.muted=true;v.playsInline=true;v.loop=true;v.src=refUrl;
-    v.onloadeddata=()=>{if(tok!==refTok)return;refW=v.videoWidth||1;refH=v.videoHeight||1;
+  if(it.type==='video'){v.muted=true;v.playsInline=true;v.loop=true;v.setAttribute('playsinline','');v.setAttribute('muted','');v.src=refUrl;
+    let started=false;const init=()=>{if(started||tok!==refTok||v.readyState<2||!v.videoWidth)return;started=true;refW=v.videoWidth||1;refH=v.videoHeight||1;
       if(refUpload(v,refW,refH)){refKind='video';refId=id;refReady=true;refDirty=false;}
-      v.play().catch(()=>{const go=()=>{v.play().catch(()=>{});};window.addEventListener('pointerdown',go,{once:true});}); // якщо Safari не дав грати — оживе від першого дотику
-      if(v.requestVideoFrameCallback){const cb=()=>{if(tok!==refTok)return;refDirty=true;v.requestVideoFrameCallback(cb);};v.requestVideoFrameCallback(cb);}};}
+      if(v.requestVideoFrameCallback){const cb=()=>{if(tok!==refTok)return;refDirty=true;v.requestVideoFrameCallback(cb);};v.requestVideoFrameCallback(cb);}};
+    // iPhone не вантажить відео, доки не сказати «грай» — тому «грай» одразу, а готовність ловимо кількома подіями
+    v.onloadeddata=v.oncanplay=v.onplaying=v.ontimeupdate=init;v.onerror=()=>{if(tok===refTok)toast('Це відео телефон не відкрив');};
+    v.play().catch(e=>{if(e&&e.name==='NotAllowedError'){const go=()=>{if(tok===refTok)v.play().catch(()=>{});};window.addEventListener('click',go,{once:true});}});} // якщо Safari не дав грати — оживе від першого дотику
   else{const im=new Image();im.onload=()=>{if(tok!==refTok)return;refW=im.naturalWidth||1;refH=im.naturalHeight||1;
       if(refUpload(im,refW,refH)){refKind='img';refId=id;refReady=true;}};im.src=refUrl;}
 }
-let refVT=-1;
-function refFrame(){ // відео-референс: у текстуру лише новий кадр
+let refVT=-1,refGif=null;
+function refFrame(){ // відео чи гіфка: у текстуру лише новий кадр
+  if(refKind==='gif'&&refReady&&refGif){if(refGif.step(performance.now()))refUpload(refGif.canvas,refW,refH);return;}
   if(refKind!=='video'||!refReady)return;const v=$('rvid');if(v.readyState<2)return;
   if(v.requestVideoFrameCallback){if(!refDirty)return;refDirty=false;}else{if(v.currentTime===refVT)return;refVT=v.currentTime;}
   refUpload(v,refW,refH);
 }
 libLoad();
-window.__lib={add:libAdd,del:libDel,items:()=>LIB.items.slice(),ref:()=>({refId,refKind,refReady})}; // для перевірки з консолі
+window.__lib={gif:gifParse,add:libAdd,del:libDel,items:()=>LIB.items.slice(),ref:()=>({refId,refKind,refReady})}; // для перевірки з консолі
 $('bReset').addEventListener('click',()=>{resetN=3;});
 
 /* ---------- геном виміру: ланцюжок блоків ---------- */
